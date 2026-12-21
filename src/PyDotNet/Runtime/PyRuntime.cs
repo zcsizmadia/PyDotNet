@@ -188,12 +188,18 @@ public static class PyRuntime
 
             // Py_Finalize() is intentionally skipped.
             //
-            // On Python 3.13+ the internal stop-the-world GC that runs inside
-            // Py_Finalize() calls _PyThreadState_Attach on the current thread.
-            // Because we have already attached a thread state via
-            // PyEval_RestoreThread (or PyGILState_Ensure), that second attach
-            // triggers the fatal error:
-            //   "Fatal Python error: _PyThreadState_Attach: non-NULL old thread state"
+            // Finalizing would only be worth it to re-initialize afterwards, and that
+            // cannot work for the workloads PyDotNet exists to serve: a single-phase-init
+            // C extension (numpy, pandas, torch, pyarrow, ...) cannot be loaded twice in
+            // one process, so after Py_Finalize/Py_Initialize its re-import fails with
+            //   "ImportError: cannot load module more than once per process".
+            // A restart would appear to work for pure-Python code and fail on the first
+            // real workload. See issue #61.
+            //
+            // (An earlier version of this comment blamed a fatal
+            // "_PyThreadState_Attach: non-NULL old thread state" error inside
+            // Py_Finalize on 3.13+. That did not reproduce on 3.14 or 3.15, with or
+            // without a thread state attached, so it is not the reason.)
             //
             // Shutdown() is called during test/process teardown, so OS-level
             // cleanup of the remaining Python runtime state is sufficient.
