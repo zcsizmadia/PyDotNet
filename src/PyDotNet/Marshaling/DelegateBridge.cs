@@ -74,6 +74,14 @@ internal static unsafe class DelegateBridge
         /// </summary>
         internal Func<object?, Task<object?>>? Awaiter { get; init; }
 
+        /// <summary>
+        /// Index of a trailing <see cref="CancellationToken"/> parameter, or <c>-1</c>. That
+        /// parameter is controlled by the bridge rather than bound from Python: an async
+        /// delegate receives a token cancelled when the Python future is, and a synchronous
+        /// one receives <see cref="CancellationToken.None"/>.
+        /// </summary>
+        internal required int CancellationParameter { get; init; }
+
         /// <summary>Unmanaged blocks freed when the capsule is collected.</summary>
         internal IntPtr MethodDef { get; set; }
 
@@ -127,6 +135,13 @@ internal static unsafe class DelegateBridge
             Parameters = parameters,
             ReturnsVoid = returnType == typeof(void),
             Invoke = GetInvoker(target.GetType(), parameters, returnType),
+            // Python has no way to express a CancellationToken, so a trailing one is never
+            // something the caller supplies. Only a trailing one: in any other position it
+            // would leave a gap in the positional arguments Python does supply.
+            CancellationParameter =
+                parameters.Length > 0 && parameters[^1].ParameterType == typeof(CancellationToken)
+                    ? parameters.Length - 1
+                    : -1,
 
             // A delegate returning a task becomes an awaitable on the Python side rather
             // than a callable returning an opaque object.
@@ -238,6 +253,18 @@ internal static unsafe class DelegateBridge
         var parameters = context.Parameters;
         values = parameters.Length == 0 ? [] : new object?[parameters.Length];
 
+        // The bridge-controlled token is trailing, so the parameters Python can supply are
+        // exactly the ones before it.
+        var bindable = context.CancellationParameter >= 0
+            ? context.CancellationParameter
+            : parameters.Length;
+
+        if (context.CancellationParameter >= 0)
+        {
+            // Replaced with a live token by InvokeAsync when the delegate is asynchronous.
+            values[context.CancellationParameter] = CancellationToken.None;
+        }
+
         var positional = args == IntPtr.Zero ? 0 : (int)NativeMethods.PyTuple_Size(args);
         if (positional < 0)
         {
@@ -245,16 +272,16 @@ internal static unsafe class DelegateBridge
             positional = 0;
         }
 
-        if (positional > parameters.Length)
+        if (positional > bindable)
         {
             SetError(
                 "TypeError",
-                $"{DescribeTarget(context.Target)}() takes {parameters.Length} " +
-                $"argument{(parameters.Length == 1 ? string.Empty : "s")} but {positional} were given");
+                $"{DescribeTarget(context.Target)}() takes {bindable} " +
+                $"argument{(bindable == 1 ? string.Empty : "s")} but {positional} were given");
             return false;
         }
 
-        for (var i = 0; i < parameters.Length; i++)
+        for (var i = 0; i < bindable; i++)
         {
             var parameter = parameters[i];
             IntPtr value;
@@ -345,9 +372,16 @@ internal static unsafe class DelegateBridge
                 }
 
                 var known = false;
-                foreach (var parameter in context.Parameters)
+                for (var p = 0; p < context.Parameters.Length; p++)
                 {
-                    if (string.Equals(parameter.Name, name, StringComparison.Ordinal))
+                    // The bridge-controlled token is not the caller's to supply, so naming
+                    // it is as unexpected as naming a parameter that does not exist.
+                    if (p == context.CancellationParameter)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(context.Parameters[p].Name, name, StringComparison.Ordinal))
                     {
                         known = true;
                         break;
@@ -564,7 +598,19 @@ internal static unsafe class DelegateBridge
                     future.set_exception(value)
 
             future.get_loop().call_soon_threadsafe(_apply)
+
+        def _pydotnet_link_cancel(future, cancel):
+            # Runs cancel() only if the future ends cancelled. asyncio drops its done
+            # callbacks once it has scheduled them, so `cancel` lives no longer than the
+            # future does, and is released as soon as the future completes either way.
+            def _on_done(f):
+                if f.cancelled():
+                    cancel()
+
+            future.add_done_callback(_on_done)
         """;
+
+    private const string AsyncLinkCancelName = "_pydotnet_link_cancel";
 
     /// <summary>
     /// Starts an asynchronous delegate and returns a new reference to the
@@ -579,6 +625,20 @@ internal static unsafe class DelegateBridge
             return IntPtr.Zero;
         }
 
+        CallbackCancellation? cancellation = null;
+        if (context.CancellationParameter >= 0)
+        {
+            cancellation = new CallbackCancellation();
+            if (!TryLinkCancellation(future, cancellation))
+            {
+                cancellation.Dispose();
+                NativeMethods.Py_DecRef(future);
+                return IntPtr.Zero;
+            }
+
+            values[context.CancellationParameter] = cancellation.Token;
+        }
+
         Task<object?> task;
         try
         {
@@ -588,6 +648,7 @@ internal static unsafe class DelegateBridge
         }
         catch (Exception ex)
         {
+            cancellation?.Dispose();
             NativeMethods.Py_DecRef(future);
             SetErrorFrom(ex);
             return IntPtr.Zero;
@@ -597,14 +658,167 @@ internal static unsafe class DelegateBridge
         // thread that has to re-acquire the GIL, so it cannot borrow the caller's.
         NativeMethods.Py_IncRef(future);
 
-        _ = task.ContinueWith(
-            static (completed, state) => SettleFuture((IntPtr)state!, completed),
-            future,
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        if (cancellation is null)
+        {
+            _ = task.ContinueWith(
+                static (completed, state) => SettleFuture((IntPtr)state!, completed),
+                future,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+        else
+        {
+            _ = task.ContinueWith(
+                static (completed, state) =>
+                {
+                    var (pending, source) = ((IntPtr, CallbackCancellation))state!;
+
+                    // The task is done with the token, so the source can go. Settling
+                    // the future afterwards is unaffected: it does not use the token.
+                    source.Dispose();
+                    SettleFuture(pending, completed);
+                },
+                (future, cancellation),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
 
         return future;
+    }
+
+    /// <summary>
+    /// Arranges for <paramref name="cancellation"/> to be cancelled when Python cancels
+    /// <paramref name="future"/>. Returns <see langword="false"/> with a Python error set if
+    /// it could not be arranged. The caller holds the GIL.
+    /// </summary>
+    /// <remarks>
+    /// The callable handed to Python closes over <paramref name="cancellation"/> alone, not
+    /// over the callback's context, so a pending future keeps nothing alive but the token
+    /// source — and only until the future completes.
+    /// </remarks>
+    private static bool TryLinkCancellation(IntPtr future, CallbackCancellation cancellation)
+    {
+        IntPtr cancel;
+        try
+        {
+            cancel = Create(new Action(cancellation.RequestCancel));
+        }
+        catch (Exception ex)
+        {
+            // Reported rather than thrown, so the caller can release the future it holds.
+            SetErrorFrom(ex);
+            return false;
+        }
+
+        try
+        {
+            var linked = CallAsyncHelper(AsyncLinkCancelName, future, cancel);
+            if (linked == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            NativeMethods.Py_DecRef(linked);
+            return true;
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(cancel);
+        }
+    }
+
+    /// <summary>
+    /// The <see cref="CancellationTokenSource"/> behind one call of an async delegate, with
+    /// the two ways it can end — Python cancelling the future, and the task completing —
+    /// made safe against each other.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The source is disposed exactly once, when the task completes. A cancellation that
+    /// arrives afterwards is ignored rather than touching a disposed source; one that is
+    /// still running when the task completes — the delegate may well finish *because* it
+    /// was cancelled, on the same thread — defers disposal until <c>Cancel</c> returns.
+    /// </para>
+    /// <para>
+    /// <see cref="RequestCancel"/> is called by Python's done-callback on the event loop
+    /// thread, with the GIL held. It hands the actual cancel to the thread pool, because
+    /// <c>Cancel</c> runs the delegate's registered callbacks synchronously, and those
+    /// should neither stall the event loop nor run under the GIL.
+    /// </para>
+    /// </remarks>
+    private sealed class CallbackCancellation : IDisposable
+    {
+        private readonly CancellationTokenSource _source = new();
+        private readonly object _gate = new();
+        private bool _cancelling;
+        private bool _completed;
+        private bool _disposed;
+
+        internal CancellationToken Token => _source.Token;
+
+        internal void RequestCancel() =>
+            ThreadPool.UnsafeQueueUserWorkItem(static self => self.Cancel(), this, preferLocal: false);
+
+        /// <summary>
+        /// Called once the task is done with the token. Disposes the source now, or as soon
+        /// as a cancellation already running returns. Safe to call more than once.
+        /// </summary>
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _completed = true;
+                if (!_cancelling)
+                {
+                    DisposeSource();
+                }
+            }
+        }
+
+        private void Cancel()
+        {
+            lock (_gate)
+            {
+                if (_completed)
+                {
+                    return;
+                }
+
+                _cancelling = true;
+            }
+
+            try
+            {
+                _source.Cancel();
+            }
+            catch
+            {
+                // A callback registered on the token threw. There is no caller to report it
+                // to: the Python side has already been told the call was cancelled.
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    _cancelling = false;
+                    if (_completed)
+                    {
+                        DisposeSource();
+                    }
+                }
+            }
+        }
+
+        private void DisposeSource()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                _source.Dispose();
+            }
+        }
     }
 
     /// <summary>
