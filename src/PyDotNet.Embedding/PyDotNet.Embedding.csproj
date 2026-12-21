@@ -4,12 +4,13 @@
     The managed side of reverse hosting (#105, Phase 1 in #173): the entry points a Python
     process calls after loading the CLR through nethost and hostfxr.
 
-    One target framework, because hostfxr starts exactly one runtime from this project's
-    runtimeconfig.json. Not packed yet; how it ships is Phase 4.
+    Every framework PyDotNet targets, like the rest of src/. Each output folder carries its
+    own runtimeconfig.json, and hostfxr starts the runtime that one names, so a host picks
+    the folder for the .NET it has. Not packed yet; how it ships is Phase 4.
   -->
 
   <PropertyGroup>
-    <TargetFramework>$(DefaultTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(DefaultTargetFrameworks)</TargetFrameworks>
     <RootNamespace>PyDotNet.Embedding</RootNamespace>
     <AssemblyName>PyDotNet.Embedding</AssemblyName>
     <Description>Entry points for loading PyDotNet into a Python process.</Description>
@@ -34,7 +35,8 @@
     <_NetHostPath>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(NETCoreSdkRuntimeIdentifier)/$(BundledNETCoreAppPackageVersion)/runtimes/$(NETCoreSdkRuntimeIdentifier)/native/$(_NetHostName)</_NetHostPath>
   </PropertyGroup>
 
-  <Target Name="CopyNetHost" AfterTargets="Build">
+  <!-- Per framework only: the outer, multi-targeting build has no output directory. -->
+  <Target Name="CopyNetHost" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
     <Error Condition="!Exists('$(_NetHostPath)')" Text="nethost not found at $(_NetHostPath)" />
     <Copy SourceFiles="$(_NetHostPath)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

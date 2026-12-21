@@ -80,7 +80,7 @@ jobs:
 
       - name: Build PyDotNet.Embedding
         shell: bash
-        run: dotnet build src/PyDotNet.Embedding -c Release
+        run: dotnet build src/PyDotNet.Embedding -c Release -f net11.0
 
       - name: Hosted tests (Phase 1)
         shell: bash

@@ -30,7 +30,7 @@ again, so a .NET finalizer that runs later does not call into a finalized interp
 ## Development
 
 ```bash
-dotnet build src/PyDotNet.Embedding -c Release
+dotnet build src/PyDotNet.Embedding -c Release -f net11.0
 export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
 
 python -I python/tests/test_hosting.py -v
