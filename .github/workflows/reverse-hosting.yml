@@ -1,0 +1,91 @@
+name: Reverse hosting
+
+# Python owns the process and loads .NET (#105).
+#
+#   spike   Phase 0 (#169): stdlib ctypes starts the CLR and calls C#.
+#   hosted  Phase 1 (#173): `import pydotnet` attaches PyDotNet to the running interpreter.
+#
+# Both run on every OS, each with a GIL and a free-threaded Python. The hosted tests also
+# run on changes to the core library, because an embedded-side change can break the path
+# that runs the same bindings from a Python-hosted process.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'spikes/reverse-hosting/**'
+      - 'src/PyDotNet/**'
+      - 'src/PyDotNet.Embedding/**'
+      - 'python/**'
+      - '.github/workflows/reverse-hosting.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'spikes/reverse-hosting/**'
+      - 'src/PyDotNet/**'
+      - 'src/PyDotNet.Embedding/**'
+      - 'python/**'
+      - '.github/workflows/reverse-hosting.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reverse-hosting:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        python-version: ['3.14', '3.14t']
+
+    runs-on: ${{ matrix.os }}
+    name: Reverse hosting - ${{ matrix.os }} - Python ${{ matrix.python-version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Confirm the interpreter build
+        shell: bash
+        env:
+          EXPECT_FREE_THREADED: ${{ endsWith(matrix.python-version, 't') }}
+        run: |
+          python - <<'PY'
+          import os, sys, sysconfig
+          free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+          expected = os.environ["EXPECT_FREE_THREADED"] == "true"
+          print(f"{sys.version}  Py_GIL_DISABLED={free_threaded}")
+          if free_threaded != expected:
+              raise SystemExit(f"::error::Expected free-threaded={expected}, got {free_threaded}.")
+          PY
+
+      # -I everywhere below: isolated mode, so nothing outside the standard library can be
+      # imported by accident.
+      - name: Spike (Phase 0)
+        shell: bash
+        run: |
+          dotnet build spikes/reverse-hosting -c Release -o spikes/reverse-hosting/out
+          python -I spikes/reverse-hosting/spike.py spikes/reverse-hosting/out
+
+      - name: Build PyDotNet.Embedding
+        shell: bash
+        run: dotnet build src/PyDotNet.Embedding -c Release
+
+      - name: Hosted tests (Phase 1)
+        shell: bash
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
+          python -I python/tests/test_hosting.py -v

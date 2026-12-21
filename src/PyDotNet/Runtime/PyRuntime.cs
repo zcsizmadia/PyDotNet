@@ -122,6 +122,16 @@ public static class PyRuntime
                 throw new PyRuntimeException($"Cannot initialize PyDotNet while the runtime is {State}.");
             }
 
+            // Loading libpython by path would bind to a second copy rather than the
+            // interpreter that owns this process. See AttachToHost.
+            if (_hosted)
+            {
+                throw new PyRuntimeException(
+                    "PyDotNet is hosted by a Python process, so it cannot load its own " +
+                    "Python library. The runtime was stopped; it is started again only by " +
+                    "the host (import pydotnet).");
+            }
+
             _options = options;
             Volatile.Write(ref _state, (int)PyRuntimeState.Initializing);
             try
@@ -259,6 +269,146 @@ public static class PyRuntime
         PyDiagnosticsReport.Write(writer);
         return writer.ToString();
     }
+
+    // ── Hosted by Python ──────────────────────────────────────────────────
+    //
+    // Normally .NET owns the process and PyDotNet loads libpython by path. When a Python
+    // process loads the CLR instead (reverse hosting, #105), the interpreter is already
+    // running, and loading libpython again by path would be wrong: on Linux the python
+    // executable is often linked statically, so a path-loaded library would be a second,
+    // uninitialized copy. The host hands over the handle its own symbols resolve through
+    // (ctypes.pythonapi: sys.dllhandle on Windows, dlopen(NULL) elsewhere), and every
+    // P/Invoke binds to that.
+    //
+    // The host owns the interpreter: its configuration, sys.path, the event loop, the GIL,
+    // and finalization. Attaching therefore skips everything InitializeCore does to set
+    // those up, and detaching only stops PyDotNet from touching the interpreter again.
+
+    // Set once, by the first AttachToHost. A process is either hosted or embedding, never
+    // both, so it is never cleared.
+    private static bool _hosted;
+
+    /// <summary>Whether this process is a Python process that has loaded PyDotNet.</summary>
+    internal static bool IsHosted => Volatile.Read(ref _hosted);
+
+    /// <summary>
+    /// Starts PyDotNet inside a Python process, bound to the running interpreter through
+    /// <paramref name="pythonHandle"/>. Idempotent for the same handle.
+    /// </summary>
+    /// <param name="pythonHandle">
+    /// The library handle the host's own Python symbols resolve through.
+    /// </param>
+    /// <exception cref="PyRuntimeException">
+    /// PyDotNet already loaded libpython by path in this process, the handle does not
+    /// expose a running interpreter, or the runtime was detached.
+    /// </exception>
+    internal static unsafe void AttachToHost(IntPtr pythonHandle)
+    {
+        if (pythonHandle == IntPtr.Zero)
+        {
+            throw new ArgumentException("The Python library handle must not be zero.", nameof(pythonHandle));
+        }
+
+        lock (_lock)
+        {
+            if (State == PyRuntimeState.Running)
+            {
+                if (_hosted && _nativeLibraryHandle == pythonHandle)
+                {
+                    return;
+                }
+
+                throw new PyRuntimeException(_hosted
+                    ? "PyDotNet is already attached to the hosting interpreter through a different handle."
+                    : $"PyDotNet already loaded CPython from '{_loadedLibraryPath}' in this process, " +
+                      "so it cannot attach to a hosting interpreter as well.");
+            }
+
+            if (_loadedLibraryPath is not null)
+            {
+                throw new PyRuntimeException(
+                    $"PyDotNet already loaded CPython from '{_loadedLibraryPath}' in this process, " +
+                    "so it cannot attach to a hosting interpreter as well.");
+            }
+
+            if (_hosted)
+            {
+                // Detach runs from the host's atexit, so the interpreter is going away.
+                throw new PyRuntimeException(
+                    "PyDotNet was detached from the hosting interpreter and cannot attach again.");
+            }
+
+            if (!NativeLibrary.TryGetExport(pythonHandle, "Py_IsInitialized", out var isInitialized) ||
+                ((delegate* unmanaged<int>)isInitialized)() == 0)
+            {
+                throw new PyRuntimeException(
+                    "The handle passed to PyDotNet does not expose a running Python interpreter.");
+            }
+
+            Volatile.Write(ref _state, (int)PyRuntimeState.Initializing);
+            try
+            {
+                _nativeLibraryHandle = pythonHandle;
+                Volatile.Write(ref _hosted, true);
+                _options = new PyRuntimeOptions();
+
+                if (Interlocked.CompareExchange(ref _resolverSet, 1, 0) == 0)
+                {
+                    NativeLibrary.SetDllImportResolver(
+                        typeof(NativeMethods).Assembly,
+                        (name, _, _) => name == NativeMethods.PythonDll ? _nativeLibraryHandle : IntPtr.Zero);
+                }
+
+                IsGilEnabled = DetectGilEnabled();
+                SupportsWeakrefGetRef = DetectWeakrefGetRef();
+
+                // The host thread is not started: the host runs its own event loop, and
+                // AsyncBridge's background loop exists for processes .NET owns.
+                using (new GilScope())
+                {
+                    AsyncBridge.WarmUp();
+
+                    Volatile.Write(ref _effectiveConfiguration, new PyEffectiveConfiguration
+                    {
+                        LibraryPath = HostedLibraryPath,
+                        PythonVersion = ReadPythonVersion(),
+                        AdditionalSysPaths = [],
+                        SysPathPlacement = _options.SysPathPlacement,
+                        UsedInitConfig = false,
+                        IsGilEnabled = IsGilEnabled,
+                    });
+                }
+
+                Volatile.Write(ref _state, (int)PyRuntimeState.Running);
+                PyRuntimeDiagnostics.RuntimeInitialized();
+            }
+            catch
+            {
+                Volatile.Write(ref _state, (int)PyRuntimeState.Faulted);
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stops PyDotNet in a hosted process before the host finalizes its interpreter:
+    /// releases every Python reference PyDotNet holds, then marks Python as gone so a .NET
+    /// finalizer that runs later skips its <c>Py_DecRef</c> instead of calling into a
+    /// finalized interpreter. Called from the host's <c>atexit</c>. Idempotent.
+    /// </summary>
+    internal static void DetachFromHost()
+    {
+        if (!IsHosted)
+        {
+            return;
+        }
+
+        Shutdown();
+        Volatile.Write(ref _nativeLibraryHandle, IntPtr.Zero);
+    }
+
+    /// <summary>What <see cref="PyEffectiveConfiguration.LibraryPath"/> reports when hosted.</summary>
+    internal const string HostedLibraryPath = "(hosting Python process)";
 
     // ── Internal helpers ──────────────────────────────────────────────────
 

@@ -108,6 +108,37 @@ public sealed class RuntimeLifecycleTests
     }
 
     [Test]
+    public async Task AttachToHost_AfterLoadingByPath_IsRefused()
+    {
+        if (!PythonLibraryLocator.IsAvailable)
+        {
+            throw new SkipTestException("Python shared library is unavailable.");
+        }
+
+        PyRuntime.Initialize();
+        var handle = PyRuntime.NativeLibraryHandle;
+
+        // A process is either embedding CPython or hosted by it. Having loaded libpython by
+        // path, attaching to "a hosting interpreter" would bind a second set of P/Invokes to
+        // what may be a different copy — so it is refused, running or stopped.
+        await Assert.That(() => PyRuntime.AttachToHost(handle))
+            .Throws<PyRuntimeException>().WithMessageContaining("already loaded CPython");
+
+        PyRuntime.Shutdown();
+
+        await Assert.That(() => PyRuntime.AttachToHost(handle))
+            .Throws<PyRuntimeException>().WithMessageContaining("already loaded CPython");
+        await Assert.That(PyRuntime.IsHosted).IsFalse();
+    }
+
+    [Test]
+    public async Task AttachToHost_RejectsAZeroHandle()
+    {
+        await Assert.That(() => PyRuntime.AttachToHost(IntPtr.Zero)).Throws<ArgumentException>();
+        await Assert.That(PyRuntime.IsHosted).IsFalse();
+    }
+
+    [Test]
     public async Task AsyncHost_AdmissionLimitProvidesBackpressure()
     {
         InitializeOrSkip(maximumAsyncOperations: 1);
