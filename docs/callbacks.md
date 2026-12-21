@@ -157,12 +157,45 @@ threw. A cancelled task raises too rather than leaving the await pending forever
 Throwing *before* returning a task — argument validation, say — fails the call
 synchronously instead, because at that point there is no future to complete.
 
-### Not yet: cancelling from Python
+### Cancelling from Python
 
-Cancelling the future on the Python side stops the `await`, but does not cancel the .NET
-task, which runs to completion with its result discarded. Propagating cancellation into a
-`CancellationToken` parameter is tracked separately in
-[#98](https://github.com/zcsizmadia/PyDotNet/issues/98).
+Give the delegate a **trailing `CancellationToken` parameter**, and cancelling the future
+on the Python side cancels that token:
+
+```csharp
+using var fetch = PyObject.FromDelegate(
+    new Func<string, CancellationToken, Task<string>>(async (url, ct) =>
+    {
+        using var response = await http.GetAsync(url, ct);
+        return await response.Content.ReadAsStringAsync(ct);
+    }));
+```
+
+```python
+await asyncio.wait_for(fetch(url), timeout=2)   # a timeout cancels the HTTP request
+```
+
+Anything that cancels the future does it: `wait_for` timing out, `task.cancel()`, a
+cancelled `asyncio.gather` (each sibling's token is cancelled), or a `TaskGroup` unwinding
+after a failure.
+
+**The token is controlled by the bridge, never by the caller.** Python has no way to express
+a `CancellationToken`, so the parameter is invisible from Python: the delegate above takes
+one argument, and passing a second — by position or as `ct=` — is a `TypeError`. Only a
+*trailing* token is treated this way.
+
+Some details worth knowing:
+
+- Each call gets its own token, and its `CancellationTokenSource` is disposed once the task
+  completes. A cancellation arriving after that is ignored.
+- The token's registered callbacks run on a thread-pool thread, not on the event loop's
+  thread and not under the GIL.
+- A **synchronous** delegate with a trailing token receives `CancellationToken.None`, since
+  there is nothing that could cancel it.
+
+**A delegate without the parameter cannot be cancelled.** Cancelling its future still stops
+the `await`, but the .NET task runs to completion and its result is discarded. For a short
+callback that only costs some wasted work. For I/O, add the parameter.
 
 ## Limitations
 

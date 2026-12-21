@@ -399,5 +399,210 @@ public sealed class AsyncCallbackTests
         await Assert.That(threw).IsTrue();
     }
 
+    [Test]
+    public async Task WaitForTimeout_CancelsTheDelegatesToken()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+
+            def acb_wait_for(fn):
+                async def run():
+                    try:
+                        await asyncio.wait_for(fn("x"), timeout=0.2)
+                    except TimeoutError:
+                        return "timeout"
+                    return "completed"
+                return asyncio.run(run())
+            """);
+
+        using var module = interp.ImportModule("__main__");
+
+        var observed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Would run forever without the token: the only way this task ends is cancellation.
+        using var callable = PyObject.FromDelegate(
+            new Func<string, CancellationToken, Task<int>>(async (value, ct) =>
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    observed.TrySetResult(value);
+                    throw;
+                }
+
+                return 0;
+            }));
+
+        using var result = module.Call("acb_wait_for", callable);
+
+        await Assert.That(result.As<string>()).IsEqualTo("timeout");
+        await Assert.That(await observed.Task.WaitAsync(TimeSpan.FromSeconds(30))).IsEqualTo("x");
+    }
+
+    [Test]
+    public async Task CancelledGather_CancelsEverySibling()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+
+            def acb_gather_cancel(fn):
+                async def run():
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(fn(1), fn(2), fn(3)), timeout=0.2)
+                    except TimeoutError:
+                        return "timeout"
+                    return "completed"
+                return asyncio.run(run())
+            """);
+
+        using var module = interp.ImportModule("__main__");
+
+        var cancelled = 0;
+        var allCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var callable = PyObject.FromDelegate(
+            new Func<int, CancellationToken, Task>(async (_, ct) =>
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (Interlocked.Increment(ref cancelled) == 3)
+                    {
+                        allCancelled.TrySetResult();
+                    }
+
+                    throw;
+                }
+            }));
+
+        using var result = module.Call("acb_gather_cancel", callable);
+
+        await Assert.That(result.As<string>()).IsEqualTo("timeout");
+        await allCancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(Volatile.Read(ref cancelled)).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task CompletedCall_DisposesItsTokenSource_AndIsNotCancelled()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+
+            def acb_complete(fn):
+                async def run():
+                    return await fn(5)
+                return asyncio.run(run())
+            """);
+
+        using var module = interp.ImportModule("__main__");
+
+        CancellationToken captured = default;
+        var wasCancelled = true;
+
+        using var callable = PyObject.FromDelegate(
+            new Func<int, CancellationToken, Task<int>>(async (x, ct) =>
+            {
+                captured = ct;
+                await Task.Yield();
+                wasCancelled = ct.IsCancellationRequested;
+                return x + 1;
+            }));
+
+        using var result = module.Call("acb_complete", callable);
+
+        await Assert.That(result.As<int>()).IsEqualTo(6);
+        await Assert.That(wasCancelled).IsFalse();
+        await Assert.That(captured.CanBeCanceled).IsTrue();
+
+        // The source is disposed in the task's continuation, before the future is settled,
+        // so by the time Python has the result it is gone. A disposed source is the one
+        // thing that makes WaitHandle throw.
+        var disposed = false;
+        try
+        {
+            _ = captured.WaitHandle;
+        }
+        catch (ObjectDisposedException)
+        {
+            disposed = true;
+        }
+
+        await Assert.That(disposed).IsTrue();
+    }
+
+    [Test]
+    public async Task CancellationToken_CannotBeSuppliedFromPython()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+
+            def acb_supply_token(fn):
+                async def run():
+                    out = []
+                    for call in (lambda: fn(1, None), lambda: fn(1, ct=None)):
+                        try:
+                            call()
+                        except TypeError as err:
+                            out.append(str(err))
+                    out.append(await fn(1))
+                    return out
+                return asyncio.run(run())
+            """);
+
+        using var module = interp.ImportModule("__main__");
+        using var callable = PyObject.FromDelegate(
+            new Func<int, CancellationToken, Task<int>>((x, ct) => Task.FromResult(x)));
+
+        using var result = module.Call("acb_supply_token", callable);
+        var text = result.ToString();
+
+        // The token is bridge-controlled: the delegate takes one argument as far as Python
+        // is concerned, by position or by name.
+        await Assert.That(text).Contains("takes 1 argument but 2 were given");
+        await Assert.That(text).Contains("unexpected keyword argument 'ct'");
+        await Assert.That(text).EndsWith(", 1]");
+    }
+
+    [Test]
+    public async Task SynchronousDelegate_GetsAnUncancellableToken()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            def acb_sync_token(fn):
+                return fn(3)
+            """);
+
+        using var module = interp.ImportModule("__main__");
+
+        // Nothing could cancel it, so the honest token is None rather than a live one.
+        using var callable = PyObject.FromDelegate(
+            new Func<int, CancellationToken, string>((x, ct) => $"{x}:{ct.CanBeCanceled}"));
+
+        using var result = module.Call("acb_sync_token", callable);
+
+        await Assert.That(result.As<string>()).IsEqualTo("3:False");
+    }
+
     private delegate bool TryParseAsync(string text, out int value);
 }

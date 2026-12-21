@@ -9,6 +9,22 @@ previously published version, and the build fails on an unintended breaking API 
 
 ## [Unreleased]
 
+### Added
+
+- **Cancelling an async callback from Python cancels its .NET work.** A delegate returning a
+  task that has a trailing `CancellationToken` parameter now receives a token that is
+  cancelled when Python cancels the future: `asyncio.wait_for` timing out, `task.cancel()`,
+  or a cancelled `gather`. The parameter is controlled by the bridge and is not visible
+  from Python. A synchronous delegate with a trailing token receives
+  `CancellationToken.None`. ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
+
+### Changed
+
+- **A trailing `CancellationToken` parameter can no longer be passed from Python.**
+  Previously it was bound like any other parameter, which could only ever fail to convert
+  or fall back to its default. The call now reports one argument fewer.
+  ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
+
 ## [1.4.0] — 2026-11-11
 
 ### Added

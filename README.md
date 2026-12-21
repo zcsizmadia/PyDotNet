@@ -1796,11 +1796,11 @@ Independent of the items above, and each small enough to land on its own:
 | | |
 |---|---|
 | **Interpreter restart** | `Py_Finalize` is deliberately never called, so a process gets one interpreter configuration for its lifetime. Investigated in [#61](https://github.com/zcsizmadia/PyDotNet/issues/61): finalizing is viable on current CPython, but a C extension cannot be re-imported afterwards (`cannot load module more than once per process`), so a general restart would fail on the first real workload |
-| **Cancelling an async callback from Python** | Cancelling the future stops the `await`, but the .NET task runs on with its result discarded. Propagating cancellation into a `CancellationToken` parameter is tracked in [#98](https://github.com/zcsizmadia/PyDotNet/issues/98) |
 | **DataFrame reshaping** | apply/map, pivot, window and rolling functions, and multi-index operations remain unwrapped |
 
 Recently completed and no longer listed above: [callbacks](docs/callbacks.md) — .NET
-delegates as Python callables; [typed exceptions and cause chaining](docs/exceptions.md);
+delegates as Python callables, including
+[cancellation from Python](docs/callbacks.md#cancelling-from-python); [typed exceptions and cause chaining](docs/exceptions.md);
 [hosting and dependency injection](docs/hosting.md); the
 [diagnostics report](#the-diagnostics-report); DataFrame transformation verbs
 ([DataFrames](docs/dataframes.md)); marshaling for `decimal`, `Guid`, `DateOnly`,
