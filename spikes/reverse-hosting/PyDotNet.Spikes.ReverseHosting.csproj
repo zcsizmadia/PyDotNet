@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Phase 0 of #105 (tracked in #169): the managed half of the reverse-hosting spike.
+
+    A plain class library that a Python process loads through nethost → hostfxr, with no
+    PyDotNet reference: the question here is only whether the bootstrap works at all.
+    Deliberately outside the solution and outside samples/, whose CI step `dotnet run`s
+    every project it finds.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>$(DefaultTargetFramework)</TargetFramework>
+    <RootNamespace>PyDotNet.Spikes.ReverseHosting</RootNamespace>
+    <AssemblyName>PyDotNet.Spikes.ReverseHosting</AssemblyName>
+    <!-- Emits a runtimeconfig.json for a library, which hostfxr needs to start a runtime. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    Ships nethost next to the assembly, as a wheel would. It comes from the apphost pack the
+    SDK installs for its own RID, so this needs no package download.
+  -->
+  <PropertyGroup>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('Windows'))">nethost.dll</_NetHostName>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libnethost.so</_NetHostName>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libnethost.dylib</_NetHostName>
+    <_NetHostPath>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(NETCoreSdkRuntimeIdentifier)/$(BundledNETCoreAppPackageVersion)/runtimes/$(NETCoreSdkRuntimeIdentifier)/native/$(_NetHostName)</_NetHostPath>
+  </PropertyGroup>
+
+  <Target Name="CopyNetHost" AfterTargets="Build">
+    <Error Condition="!Exists('$(_NetHostPath)')" Text="nethost not found at $(_NetHostPath)" />
+    <Copy SourceFiles="$(_NetHostPath)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
