@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The [PyExport] source generator. Not a package of its own: PyDotNet carries it in
+       analyzers/dotnet/cs, so referencing PyDotNet is all a consumer does.
+
+       netstandard2.0 and an old Roslyn are what let it load in every compiler that can
+       build PyDotNet's lowest target, net8.0: a generator built against a newer Roslyn
+       than the host compiler fails to load, with a warning that is easy to miss. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>PyDotNet.Generators</RootNamespace>
+    <AssemblyName>PyDotNet.Generators</AssemblyName>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsPackable>false</IsPackable>
+    <EnablePackageValidation>false</EnablePackageValidation>
+    <!-- Not meaningful for netstandard2.0, where the SDK warns that they are unsupported. -->
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PyDotNet.Generators.Tests" />
+  </ItemGroup>
+
+</Project>

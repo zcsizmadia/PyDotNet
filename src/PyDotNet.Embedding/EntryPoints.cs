@@ -1,7 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Text;
 
 using PyDotNet.Exceptions;
+using PyDotNet.Exports;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
 
@@ -137,6 +141,96 @@ public static unsafe class EntryPoints
         catch (Exception ex)
         {
             return Report(ex, error, capacity);
+        }
+    }
+
+    /// <summary>
+    /// Loads an assembly built with <c>[PyExport]</c> classes, installs the Python module
+    /// it exports, and writes the module's name.
+    /// </summary>
+    /// <param name="path">A NUL-terminated UTF-8 path to the assembly.</param>
+    /// <param name="output">Receives the module name on success, or a message on failure.</param>
+    /// <param name="capacity">Size of <paramref name="output"/> in bytes.</param>
+    /// <returns>The length written on success, or a status code below zero.</returns>
+    [UnmanagedCallersOnly]
+    public static int Load(byte* path, byte* output, int capacity)
+    {
+        try
+        {
+            var assembly = LoadAssembly(path);
+            return Write(PyExportRuntime.Install(assembly), output, capacity);
+        }
+        catch (Exception ex)
+        {
+            return Report(ex, output, capacity);
+        }
+    }
+
+    /// <summary>
+    /// Writes the name of the Python module an assembly exports, a newline, and the
+    /// module's <c>.pyi</c> stub, generated when the assembly was built.
+    /// </summary>
+    /// <param name="path">A NUL-terminated UTF-8 path to the assembly.</param>
+    /// <param name="output">Receives the result on success, or a message on failure.</param>
+    /// <param name="capacity">Size of <paramref name="output"/> in bytes.</param>
+    /// <returns>The length written on success, or a status code below zero.</returns>
+    [UnmanagedCallersOnly]
+    public static int Stub(byte* path, byte* output, int capacity)
+    {
+        try
+        {
+            var (module, stub) = PyExportRuntime.GetStub(LoadAssembly(path));
+            return Write(module + "\n" + stub, output, capacity);
+        }
+        catch (Exception ex)
+        {
+            return Report(ex, output, capacity);
+        }
+    }
+
+    private static readonly object _loadSync = new();
+
+    /// <summary>
+    /// Loads <paramref name="path"/> into the load context this assembly runs in, which is
+    /// the one PyDotNet was loaded into.
+    /// </summary>
+    /// <remarks>
+    /// hostfxr gives each component its own load context. Loading the exporting assembly
+    /// anywhere else would hand it a second copy of PyDotNet, with its own registry and its
+    /// own idea of whether the runtime is attached, and nothing it registered would be
+    /// found. Its own dependencies resolve from its directory and deps.json.
+    /// </remarks>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2026",
+        Justification = "Loading by path is what the ctypes loader is for, and it runs the JIT runtime from " +
+            "this project's output, which is never trimmed. A NativeAOT build would compile the exporting " +
+            "assemblies in rather than load them (#105, risk 5).")]
+    private static Assembly LoadAssembly(byte* path)
+    {
+        var text = Marshal.PtrToStringUTF8((IntPtr)path) ?? throw new ArgumentNullException(nameof(path));
+        var fullPath = Path.GetFullPath(text);
+        var name = AssemblyName.GetAssemblyName(fullPath);
+
+        var context = AssemblyLoadContext.GetLoadContext(typeof(EntryPoints).Assembly) ?? AssemblyLoadContext.Default;
+
+        lock (_loadSync)
+        {
+            foreach (var loaded in context.Assemblies)
+            {
+                if (string.Equals(loaded.GetName().Name, name.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return loaded;
+                }
+            }
+
+            var resolver = new AssemblyDependencyResolver(fullPath);
+            context.Resolving += (loadContext, dependency) =>
+                resolver.ResolveAssemblyToPath(dependency) is { } dependencyPath
+                    ? loadContext.LoadFromAssemblyPath(dependencyPath)
+                    : null;
+
+            return context.LoadFromAssemblyPath(fullPath);
         }
     }
 

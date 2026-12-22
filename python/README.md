@@ -1,15 +1,24 @@
 # pydotnet (preview)
 
 Load PyDotNet into a Python process: Python owns the process, and .NET is started inside
-it. This is Phase 1 of reverse hosting
-([#105](https://github.com/zcsizmadia/PyDotNet/issues/105),
-[#173](https://github.com/zcsizmadia/PyDotNet/issues/173)). It is not packaged yet; wheels
+it. This is reverse hosting
+([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)): Phase 1
+([#173](https://github.com/zcsizmadia/PyDotNet/issues/173)) and Phase 2a
+([#175](https://github.com/zcsizmadia/PyDotNet/issues/175)). It is not packaged yet; wheels
 are Phase 4.
 
 ```python
 import pydotnet                         # starts .NET and attaches PyDotNet to this interpreter
 pydotnet.evaluate("sum(range(10))")     # '45', evaluated from C# through PyDotNet
+
+calc = pydotnet.load("Calc.dll")        # C# classes marked [PyExport] (Phase 2a, #175)
+calc.Calculator(10).add(5)
 ```
+
+`load()` returns the Python module the assembly exports, and the module is importable by
+name afterwards. `python -m pydotnet stubgen Calc.dll -o typings/` writes the module's
+`.pyi` stub, which the source generator produced when the assembly was built. See
+[Exporting C# classes to Python](../docs/exports.md).
 
 The loader is the Python standard library only: `ctypes`, `nethost` and `hostfxr`. There
 is no compiled component and no dependency, which is why it does not use `clr_loader`.
@@ -34,6 +43,10 @@ dotnet build src/PyDotNet.Embedding -c Release -f net11.0
 export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
 
 python -I python/tests/test_hosting.py -v
+
+dotnet build tests/PyDotNet.Hosting.TestLibrary -c Release -f net11.0
+export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll"
+python -I python/tests/test_exports.py -v
 ```
 
 `PYDOTNET_EMBEDDING_DIR` names the directory holding `PyDotNet.Embedding.dll`, its

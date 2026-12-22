@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using PyDotNet.Exceptions;
+using PyDotNet.Exports;
 using PyDotNet.Native;
 using PyDotNet.Types;
 
@@ -25,6 +26,15 @@ internal static class TypeConverter
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static IntPtr ToPython(object? value)
     {
+        // An instance of a class exported with [PyExport] becomes an object of its Python
+        // class. Checked first, because an exported class that happens to be enumerable
+        // would otherwise fall into the collection cases below; the flag keeps the check
+        // free for a process that exports nothing.
+        if (PyExportRuntime.HasExports && value is not null && PyExportRuntime.IsExported(value.GetType()))
+        {
+            return PyApi.NewReference(PyExportRuntime.ToPython(value), $"conversion of {value.GetType().FullName}");
+        }
+
         var result = value switch
         {
             null => GetNone(),
@@ -328,7 +338,20 @@ internal static class TypeConverter
 
         if (targetType == typeof(object))
         {
-            return FromPythonDynamic(pyObj);
+            // An exported object passed back keeps its identity rather than arriving as a
+            // PyObject wrapping its Python projection.
+            return PyExportRuntime.TryUnwrap(pyObj, out var unwrapped) ? unwrapped : FromPythonDynamic(pyObj);
+        }
+
+        if (PyExportRuntime.IsExported(targetType))
+        {
+            return PyExportRuntime.FromPython(pyObj, targetType);
+        }
+
+        // None for an absent value; anything else converts as the underlying type.
+        if (Nullable.GetUnderlyingType(targetType) is { } underlying)
+        {
+            return IsNone(pyObj) ? null : FromPython(pyObj, underlying);
         }
 
         // ValueTuple<T1…T7>
@@ -820,7 +843,15 @@ internal static class TypeConverter
 
     // ── DateTime / TimeSpan / Complex helpers ─────────────────────────────
 
-    private static string GetPythonTypeName(IntPtr obj)
+    /// <summary>Whether <paramref name="obj"/> is <c>None</c>. The caller holds the GIL.</summary>
+    internal static bool IsNone(IntPtr obj)
+    {
+        var none = GetNone();
+        NativeMethods.Py_DecRef(none); // the cache keeps it alive; only its identity is wanted
+        return obj == none;
+    }
+
+    internal static string GetPythonTypeName(IntPtr obj)
     {
         var typeObj = NativeMethods.PyObject_Type(obj);
         if (typeObj == IntPtr.Zero)

@@ -4,6 +4,7 @@ name: Reverse hosting
 #
 #   spike   Phase 0 (#169): stdlib ctypes starts the CLR and calls C#.
 #   hosted  Phase 1 (#173): `import pydotnet` attaches PyDotNet to the running interpreter.
+#   exports Phase 2a (#175): pydotnet.load() brings in C# classes marked [PyExport].
 #
 # Both run on every OS, each with a GIL and a free-threaded Python. The hosted tests also
 # run on changes to the core library, because an embedded-side change can break the path
@@ -16,6 +17,8 @@ on:
       - 'spikes/reverse-hosting/**'
       - 'src/PyDotNet/**'
       - 'src/PyDotNet.Embedding/**'
+      - 'src/PyDotNet.Generators/**'
+      - 'tests/PyDotNet.Hosting.TestLibrary/**'
       - 'python/**'
       - '.github/workflows/reverse-hosting.yml'
   pull_request:
@@ -24,6 +27,8 @@ on:
       - 'spikes/reverse-hosting/**'
       - 'src/PyDotNet/**'
       - 'src/PyDotNet.Embedding/**'
+      - 'src/PyDotNet.Generators/**'
+      - 'tests/PyDotNet.Hosting.TestLibrary/**'
       - 'python/**'
       - '.github/workflows/reverse-hosting.yml'
   workflow_dispatch:
@@ -78,9 +83,11 @@ jobs:
           dotnet build spikes/reverse-hosting -c Release -o spikes/reverse-hosting/out
           python -I spikes/reverse-hosting/spike.py spikes/reverse-hosting/out
 
-      - name: Build PyDotNet.Embedding
+      - name: Build PyDotNet.Embedding and the export test library
         shell: bash
-        run: dotnet build src/PyDotNet.Embedding -c Release -f net11.0
+        run: |
+          dotnet build src/PyDotNet.Embedding -c Release -f net11.0
+          dotnet build tests/PyDotNet.Hosting.TestLibrary -c Release -f net11.0
 
       - name: Hosted tests (Phase 1)
         shell: bash
@@ -89,3 +96,12 @@ jobs:
         run: |
           export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
           python -I python/tests/test_hosting.py -v
+
+      - name: Export tests (Phase 2a)
+        shell: bash
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
+          export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll"
+          python -I python/tests/test_exports.py -v

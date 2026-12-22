@@ -3,6 +3,7 @@
     <Project Path="src/PyDotNet.DataFrames/PyDotNet.DataFrames.csproj" />
     <Project Path="src/PyDotNet.Embedding/PyDotNet.Embedding.csproj" />
     <Project Path="src/PyDotNet.Extensions.Hosting/PyDotNet.Extensions.Hosting.csproj" />
+    <Project Path="src/PyDotNet.Generators/PyDotNet.Generators.csproj" />
     <Project Path="src/PyDotNet.Matplotlib/PyDotNet.Matplotlib.csproj" />
     <Project Path="src/PyDotNet.NumPy/PyDotNet.NumPy.csproj" />
     <Project Path="src/PyDotNet.Torch/PyDotNet.Torch.csproj" />
@@ -11,6 +12,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/PyDotNet.DataFrames.Tests/PyDotNet.DataFrames.Tests.csproj" />
     <Project Path="tests/PyDotNet.Extensions.Hosting.Tests/PyDotNet.Extensions.Hosting.Tests.csproj" />
+    <Project Path="tests/PyDotNet.Generators.Tests/PyDotNet.Generators.Tests.csproj" />
+    <Project Path="tests/PyDotNet.Hosting.TestLibrary/PyDotNet.Hosting.TestLibrary.csproj" />
     <Project Path="tests/PyDotNet.Lifecycle.Tests/PyDotNet.Lifecycle.Tests.csproj" />
     <Project Path="tests/PyDotNet.Matplotlib.Tests/PyDotNet.Matplotlib.Tests.csproj" />
     <Project Path="tests/PyDotNet.NumPy.Tests/PyDotNet.NumPy.Tests.csproj" />

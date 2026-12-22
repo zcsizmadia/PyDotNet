@@ -56,6 +56,9 @@ internal static unsafe class DelegateBridge
     {
         internal required Delegate Target { get; init; }
 
+        /// <summary>The name Python sees, in the function's name and in error messages.</summary>
+        internal required string Name { get; init; }
+
         /// <summary>Cached once, because they are read on every call.</summary>
         internal required ParameterInfo[] Parameters { get; init; }
 
@@ -107,9 +110,16 @@ internal static unsafe class DelegateBridge
     /// Wraps <paramref name="target"/> as a Python callable and returns a new reference.
     /// The caller holds the GIL.
     /// </summary>
-    internal static IntPtr Create(Delegate target)
+    /// <param name="target">The delegate.</param>
+    /// <param name="name">
+    /// The name Python sees, such as <c>Calculator.add</c>. Defaults to the delegate's
+    /// method name.
+    /// </param>
+    internal static IntPtr Create(Delegate target, string? name = null)
     {
         ArgumentNullException.ThrowIfNull(target);
+
+        name ??= DescribeTarget(target);
 
         var method = target.Method;
         var parameters = method.GetParameters();
@@ -122,7 +132,7 @@ internal static unsafe class DelegateBridge
             if (parameter.ParameterType.IsByRef)
             {
                 throw new PyInteropException(
-                    $"Cannot expose delegate '{DescribeTarget(target)}' to Python: parameter " +
+                    $"Cannot expose delegate '{name}' to Python: parameter " +
                     $"'{parameter.Name}' is passed by reference, which has no Python equivalent.");
             }
         }
@@ -132,6 +142,7 @@ internal static unsafe class DelegateBridge
         var context = new CallbackContext
         {
             Target = target,
+            Name = name,
             Parameters = parameters,
             ReturnsVoid = returnType == typeof(void),
             Invoke = GetInvoker(target.GetType(), parameters, returnType),
@@ -150,7 +161,7 @@ internal static unsafe class DelegateBridge
 
         var handle = GCHandle.Alloc(context);
 
-        var nameBlock = AllocateUtf8(DescribeTarget(target));
+        var nameBlock = AllocateUtf8(name);
         var methodDefBlock = Marshal.AllocHGlobal(sizeof(PyMethodDef));
 
         var methodDef = (PyMethodDef*)methodDefBlock;
@@ -276,7 +287,7 @@ internal static unsafe class DelegateBridge
         {
             SetError(
                 "TypeError",
-                $"{DescribeTarget(context.Target)}() takes {bindable} " +
+                $"{context.Name}() takes {bindable} " +
                 $"argument{(bindable == 1 ? string.Empty : "s")} but {positional} were given");
             return false;
         }
@@ -309,7 +320,7 @@ internal static unsafe class DelegateBridge
 
                 SetError(
                     "TypeError",
-                    $"{DescribeTarget(context.Target)}() missing required argument '{parameter.Name}'");
+                    $"{context.Name}() missing required argument '{parameter.Name}'");
                 return false;
             }
 
@@ -323,7 +334,7 @@ internal static unsafe class DelegateBridge
                 // not be converted is the whole of the diagnosis.
                 SetError(
                     "TypeError",
-                    $"{DescribeTarget(context.Target)}() could not convert argument " +
+                    $"{context.Name}() could not convert argument " +
                     $"'{parameter.Name}' to {parameter.ParameterType.Name}: {ex.Message}");
                 return false;
             }
@@ -392,7 +403,7 @@ internal static unsafe class DelegateBridge
                 {
                     SetError(
                         "TypeError",
-                        $"{DescribeTarget(context.Target)}() got an unexpected keyword argument '{name}'");
+                        $"{context.Name}() got an unexpected keyword argument '{name}'");
                     return false;
                 }
             }

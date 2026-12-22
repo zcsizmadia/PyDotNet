@@ -24,6 +24,12 @@
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The [PyExport] source generator. Deliberately old: a generator only loads in a
+         compiler at least as new as the Roslyn it was built against, and 4.8 is the
+         .NET 8 SDK's. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Hosting integration. Abstractions only: the package plugs into whatever host the
          application already has rather than bringing one of its own. -->
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />

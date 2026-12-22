@@ -1,0 +1,335 @@
+using PyDotNet.Exceptions;
+using PyDotNet.Exports;
+using PyDotNet.Runtime;
+using PyDotNet.Tests.Infrastructure;
+
+namespace PyDotNet.Tests.Exports;
+
+/// <summary>
+/// Drives the classes in <see cref="ExportedCounter"/>'s file from Python, in the embedded
+/// direction. The same projection serves a Python host; python/tests covers that path.
+/// <para>
+/// Each test's Python runs inside a function named <c>xp_</c> plus the test name: the
+/// assembly shares one <c>__main__</c> and runs in parallel.
+/// </para>
+/// </summary>
+public sealed class ExportTests
+{
+    private static void Run(string name, string body)
+    {
+        var indented = string.Join("\n", body.Split('\n').Select(line => "    " + line.TrimEnd('\r')));
+
+        using var interp = PyRuntime.CreateInterpreter();
+        _ = PyExportRuntime.Install(typeof(ExportedCounter).Assembly);
+        interp.Execute($"def xp_{name}():\n{indented}\nxp_{name}()\n");
+    }
+
+    [Test]
+    public async Task Install_NamesTheModuleAfterTheAssembly()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        await Assert.That(PyExportRuntime.Install(typeof(ExportedCounter).Assembly)).IsEqualTo("pydotnet_tests");
+    }
+
+    [Test]
+    public async Task Install_IsIdempotent()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Install_IsIdempotent), """
+            import pydotnet_tests
+            first = pydotnet_tests.ExportedCounter
+            """);
+
+        Run(nameof(Install_IsIdempotent) + "_again", """
+            import pydotnet_tests
+            assert sorted(pydotnet_tests.__all__) == ['ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken'], pydotnet_tests.__all__
+            """);
+    }
+
+    [Test]
+    public async Task Constructor_DefaultsAndKeywords()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Constructor_DefaultsAndKeywords), """
+            from pydotnet_tests import ExportedCounter
+            assert ExportedCounter().value == 0
+            assert ExportedCounter(5).value == 5
+            assert ExportedCounter(start=7).value == 7
+            assert isinstance(ExportedCounter(), ExportedCounter)
+            """);
+    }
+
+    [Test]
+    public async Task Methods_BindPositionalKeywordAndDefaultArguments()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Methods_BindPositionalKeywordAndDefaultArguments), """
+            from pydotnet_tests import ExportedCounter
+            c = ExportedCounter(1)
+            assert c.add(2) == 3
+            assert c.add(2, 3) == 9
+            assert c.add(amount=1, times=10) == 19
+            assert c.add(10_000) == ExportedCounter.MAX_VALUE
+            """);
+    }
+
+    [Test]
+    public async Task Methods_ReportBindingErrorsAsTypeError()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Methods_ReportBindingErrorsAsTypeError), """
+            from pydotnet_tests import ExportedCounter
+            c = ExportedCounter()
+            for call in (lambda: c.add(), lambda: c.add('x'), lambda: c.add(1, 2, 3)):
+                try:
+                    call()
+                except TypeError as e:
+                    assert 'ExportedCounter.add' in str(e), str(e)
+                else:
+                    raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task Properties_GetAndSet_ReadOnlyRefusesAssignment()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Properties_GetAndSet_ReadOnlyRefusesAssignment), """
+            from pydotnet_tests import ExportedCounter
+            c = ExportedCounter(4)
+            c.value = 10
+            assert c.value == 10 and c.doubled == 20
+            assert c.label is None
+            c.label = 'x'
+            assert c.label == 'x'
+            assert c.start == 4
+            for name in ('doubled', 'start'):
+                try:
+                    setattr(c, name, 1)
+                except AttributeError:
+                    pass
+                else:
+                    raise AssertionError(name + ' should be read-only')
+            try:
+                c.not_a_member = 1
+            except AttributeError:
+                pass
+            else:
+                raise AssertionError('instances should have no __dict__')
+            """);
+    }
+
+    [Test]
+    public async Task StaticMethodsAndConstants_AreOnTheClass()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(StaticMethodsAndConstants_AreOnTheClass), """
+            from pydotnet_tests import ExportedCounter, ExportedMath
+            assert ExportedCounter.describe('a') == 'counter a'
+            assert ExportedCounter(1).describe('b') == 'counter b'
+            assert ExportedCounter.MAX_VALUE == 1000
+            assert ExportedMath.square(7) == 49
+            try:
+                ExportedMath()
+            except TypeError:
+                pass
+            else:
+                raise AssertionError('a static class has no constructor')
+            """);
+    }
+
+    [Test]
+    public async Task ExportedInstances_RoundTripToTheSameObject()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ExportedInstances_RoundTripToTheSameObject), """
+            from pydotnet_tests import ExportedCounter
+            a = ExportedCounter(2)
+            b = a.copy()
+            assert type(b) is ExportedCounter and b.value == 2
+            assert a.is_same_as(a) and not a.is_same_as(b)
+            assert ExportedCounter.total(a, ExportedCounter(3)) == 5
+            assert a.echo(a).is_same_as(a)
+            assert ExportedCounter.nothing() is None
+            """);
+    }
+
+    [Test]
+    public async Task WrongInstanceType_IsATypeError()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(WrongInstanceType_IsATypeError), """
+            from pydotnet_tests import ExportedCounter, ExportedPoint
+            try:
+                ExportedCounter.total(ExportedCounter(), ExportedPoint(1, 2))
+            except TypeError as e:
+                assert 'ExportedCounter' in str(e), str(e)
+            else:
+                raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task Collections_NullablesAndPyObject_Convert()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Collections_NullablesAndPyObject_Convert), """
+            from pydotnet_tests import ExportedCounter, ExportedMath
+            c = ExportedCounter(3)
+            assert c.range(3) == [3, 4, 5]
+            assert c.sum_all([1, 2, 3]) == 6
+            assert c.sum_all((4, 5)) == 9
+            assert c.snapshot() == {'value': 3, 'start': 3}
+            assert c.halve(9) == 4 and c.halve(None) is None
+            marker = object()
+            assert ExportedMath.pass_through(marker) is marker
+            """);
+    }
+
+    [Test]
+    public async Task Exceptions_SurfaceInPython()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Exceptions_SurfaceInPython), """
+            from pydotnet_tests import ExportedCounter
+            try:
+                ExportedCounter().fail()
+            except Exception as e:
+                assert 'counter failure' in str(e), str(e)
+            else:
+                raise AssertionError('expected an exception')
+            """);
+    }
+
+    [Test]
+    public async Task AsyncMethod_IsAwaitable()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(AsyncMethod_IsAwaitable), """
+            import asyncio
+            from pydotnet_tests import ExportedCounter
+            c = ExportedCounter(1)
+            async def main():
+                return await c.add_later_async(4)
+            assert asyncio.run(main()) == 5
+            assert c.value == 5
+            """);
+    }
+
+    [Test]
+    public async Task StrEqualityAndHash_FollowTheDotNetObject()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(StrEqualityAndHash_FollowTheDotNetObject), """
+            from pydotnet_tests import ExportedCounter, ExportedPoint
+            c = ExportedCounter(3)
+            assert str(c) == 'Counter(3)'
+            assert repr(c).startswith('<pydotnet_tests.ExportedCounter object')
+            assert c.copy() != c and c.echo(c) == c
+            p = ExportedPoint(3, 4)
+            assert p == ExportedPoint(3.0, 4.0) and hash(p) == hash(ExportedPoint(3, 4))
+            assert p.x == 3 and p.length() == 5
+            assert len({p, ExportedPoint(3, 4), ExportedPoint(1, 1)}) == 2
+            """);
+    }
+
+    [Test]
+    public async Task NamingAttributes_AreHonoured()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(NamingAttributes_AreHonoured), """
+            from pydotnet_tests import ExportedCounter
+            c = ExportedCounter(5)
+            c.reset_to_zero()
+            assert c.value == 0
+            assert not hasattr(c, 'hidden') and not hasattr(c, 'reset')
+            """);
+    }
+
+    [Test]
+    public async Task Docstrings_ComeFromXmlComments()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Docstrings_ComeFromXmlComments), """
+            from pydotnet_tests import ExportedCounter
+            assert ExportedCounter.__doc__ == 'A counter exported to Python.', repr(ExportedCounter.__doc__)
+            assert ExportedCounter.add.__doc__ == 'Adds amount, times times over.', ExportedCounter.add.__doc__
+            assert ExportedCounter.value.__doc__ == 'The current value.', repr(ExportedCounter.value.__doc__)
+            """);
+    }
+
+    [Test]
+    public async Task NoPublicConstructor_CannotBeCreatedFromPython()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(NoPublicConstructor_CannotBeCreatedFromPython), """
+            from pydotnet_tests import ExportedToken
+            assert ExportedToken.create().answer == 42
+            try:
+                ExportedToken()
+            except TypeError as e:
+                assert 'no public constructor' in str(e), str(e)
+            else:
+                raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task ExportedClasses_CannotBeSubclassed()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ExportedClasses_CannotBeSubclassed), """
+            from pydotnet_tests import ExportedCounter
+            try:
+                class Sub(ExportedCounter):
+                    pass
+            except TypeError as e:
+                assert 'cannot be subclassed' in str(e), str(e)
+            else:
+                raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task ExportedInstance_ConvertsWithoutAnExplicitInstall()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        _ = PyExportRuntime.Install(typeof(ExportedCounter).Assembly);
+
+        using var interp = PyRuntime.CreateInterpreter();
+        using var module = interp.ImportModule("pydotnet_tests");
+        using var counter = module.Call("ExportedCounter", 9);
+
+        using var value = counter.GetAttr("value");
+
+        await Assert.That(value.As<int>()).IsEqualTo(9);
+        await Assert.That(counter.As<ExportedCounter>().Value).IsEqualTo(9);
+    }
+
+    [Test]
+    public async Task AssemblyWithoutExports_IsRefused()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        await Assert.That(() => PyExportRuntime.Install(typeof(PyRuntime).Assembly))
+            .Throws<PyInteropException>();
+    }
+}

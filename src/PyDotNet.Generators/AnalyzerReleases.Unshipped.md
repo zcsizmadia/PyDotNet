@@ -1,0 +1,17 @@
+; Unshipped analyzer release
+; https://github.com/dotnet/roslyn-analyzers/blob/main/src/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+PYX001 | PyDotNet.Exports | Error | Type cannot be exported
+PYX002 | PyDotNet.Exports | Error | More than one public constructor
+PYX003 | PyDotNet.Exports | Error | Member cannot be projected
+PYX004 | PyDotNet.Exports | Error | Parameter type cannot cross to .NET
+PYX005 | PyDotNet.Exports | Error | Type cannot cross to Python
+PYX006 | PyDotNet.Exports | Error | By-reference parameter
+PYX007 | PyDotNet.Exports | Error | Generic method
+PYX008 | PyDotNet.Exports | Error | Python name collision
+PYX009 | PyDotNet.Exports | Error | Invalid Python name
+PYX010 | PyDotNet.Exports | Error | Too many parameters

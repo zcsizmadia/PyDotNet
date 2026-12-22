@@ -56,8 +56,16 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          # net10.0 where a project targets it; the source generator targets only
+          # netstandard2.0, which the compiler loads it as.
           for proj in src/*/; do
-            dotnet build "$proj" -c Release -f net10.0
+            tfms=$(dotnet msbuild "$proj" -getProperty:TargetFrameworks -nologo | tr -d '\r')
+            tfm=$(dotnet msbuild "$proj" -getProperty:TargetFramework -nologo | tr -d '\r')
+            if [[ ";$tfms;$tfm;" == *";net10.0;"* ]]; then
+              dotnet build "$proj" -c Release -f net10.0
+            else
+              dotnet build "$proj" -c Release
+            fi
           done
 
       - name: Perform CodeQL analysis
