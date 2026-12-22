@@ -198,9 +198,7 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
         // Equality and hashing reach Equals and GetHashCode through __eq__ and __hash__ on
         // every exported class, so an override of either is already in effect.
-        if (method.IsOverride &&
-            ((method.Name == "Equals" && method.Parameters.Length == 1) ||
-             (method.Name == "GetHashCode" && method.Parameters.Length == 0)))
+        if (IsEqualityOverride(method))
         {
             return;
         }
@@ -278,6 +276,21 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
         _stubBody.Append("    def ").Append(name).Append('(').Append(string.Join(", ", stubParameters)).Append(") -> ").Append(returns).Append(':');
         AppendStubBody(doc);
+    }
+
+    private static bool IsEqualityOverride(IMethodSymbol method)
+    {
+        if (!method.IsOverride)
+        {
+            return false;
+        }
+
+        return method.Name switch
+        {
+            "Equals" => method.Parameters.Length == 1,
+            "GetHashCode" => method.Parameters.Length == 0,
+            _ => false,
+        };
     }
 
     private void AddStr(IMethodSymbol method)
@@ -586,10 +599,11 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
                 continue;
             }
 
-            var name = Naming.AvoidKeyword(Naming.ToSnakeCase(parameter.Name));
-            while (!used.Add(name))
+            var derived = Naming.AvoidKeyword(Naming.ToSnakeCase(parameter.Name));
+            var name = derived;
+            for (var suffix = 1; !used.Add(name); suffix++)
             {
-                name += "_";
+                name = derived + new string('_', suffix);
             }
 
             var identifier = Naming.CSharpIdentifier(name);

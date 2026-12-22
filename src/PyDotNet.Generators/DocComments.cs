@@ -20,16 +20,8 @@ internal static class DocComments
 
     internal static string? Summary(ISymbol symbol)
     {
-        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        foreach (var node in symbol.DeclaringSyntaxReferences.Select(r => CommentedNode(r.GetSyntax())))
         {
-            var node = reference.GetSyntax();
-
-            // A field's comment sits on its declaration, which may declare several.
-            if (node is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax { Parent.Parent: { } declaration })
-            {
-                node = declaration;
-            }
-
             // A primary constructor is declared by its type's declaration, whose comment
             // describes the type, not the constructor.
             if (symbol is not ITypeSymbol && node is Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax)
@@ -42,9 +34,8 @@ internal static class DocComments
             {
                 if (trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia))
                 {
-                    foreach (var line in trivia.ToFullString().Split('\n'))
+                    foreach (var trimmed in trivia.ToFullString().Split('\n').Select(line => line.TrimStart()))
                     {
-                        var trimmed = line.TrimStart();
                         text.AppendLine(trimmed.StartsWith("///", StringComparison.Ordinal) ? trimmed.Substring(3) : trimmed);
                     }
                 }
@@ -82,6 +73,15 @@ internal static class DocComments
 
         return null;
     }
+
+    /// <summary>
+    /// The node a declaration's comment is attached to. A field's comment sits on its
+    /// declaration, which may declare several fields.
+    /// </summary>
+    private static SyntaxNode CommentedNode(SyntaxNode node) =>
+        node is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax { Parent.Parent: { } declaration }
+            ? declaration
+            : node;
 
     private static string Flatten(XElement element)
     {

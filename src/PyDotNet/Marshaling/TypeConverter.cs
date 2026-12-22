@@ -26,6 +26,15 @@ internal static class TypeConverter
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static IntPtr ToPython(object? value)
     {
+        // An instance of a class exported with [PyExport] becomes an object of its Python
+        // class. Checked first, because an exported class that happens to be enumerable
+        // would otherwise fall into the collection cases below; the flag keeps the check
+        // free for a process that exports nothing.
+        if (PyExportRuntime.HasExports && value is not null && PyExportRuntime.IsExported(value.GetType()))
+        {
+            return PyApi.NewReference(PyExportRuntime.ToPython(value), $"conversion of {value.GetType().FullName}");
+        }
+
         var result = value switch
         {
             null => GetNone(),
@@ -54,11 +63,6 @@ internal static class TypeConverter
             TimeSpan ts => TimeSpanToPython(ts),
             Complex c => NativeMethods.PyComplex_FromDoubles(c.Real, c.Imaginary),
             PyObject py => BorrowedToPython(py),
-
-            // An instance of a class exported with [PyExport] becomes an object of its
-            // Python class. Ahead of the collection cases, which an exported class that
-            // happens to be enumerable would otherwise fall into.
-            var exported when PyExportRuntime.IsExported(exported.GetType()) => PyExportRuntime.ToPython(exported),
 
             // Before the collection cases: a delegate is not a sequence, but MulticastDelegate
             // would otherwise fall through to the failure below.

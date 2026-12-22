@@ -147,6 +147,8 @@ internal static unsafe class PyExportRuntime
     /// <summary>Every registered type, and the module that exports it.</summary>
     private static readonly ConcurrentDictionary<Type, ExportedModule> _types = new();
 
+    private static volatile bool _hasExports;
+
     /// <summary>
     /// Serializes installation. The GIL is not enough: a free-threaded interpreter does not
     /// have one, and a GIL-enabled one hands it to other threads while installation runs
@@ -178,6 +180,8 @@ internal static unsafe class PyExportRuntime
         {
             _types[type.Type] = _modules[module];
         }
+
+        _hasExports = true;
     }
 
     /// <summary>
@@ -240,61 +244,70 @@ internal static unsafe class PyExportRuntime
 
         // Python callables made here are owned by the Python objects they end up in; these
         // wrappers only hold them until the classes are built.
-        var owned = new List<PyObject>();
+        using var owned = new OwnedObjects();
+
+        var types = new List<object?>(module.Types.Count);
+        foreach (var type in module.Types)
+        {
+            var members = type.Members.Select(member => (object?)Describe(type, member, owned)).ToList();
+
+            var constructor = type.Constructor is null
+                ? null
+                : Callable(type.Constructor, type.Name, owned);
+
+            types.Add((type.Name, type.Doc, constructor, members));
+        }
+
+        var classes = CallHelper("_install", [module.Name, types]);
         try
         {
-            var types = new List<object?>(module.Types.Count);
-            foreach (var type in module.Types)
+            for (var i = 0; i < module.Types.Count; i++)
             {
-                var members = new List<object?>(type.Members.Count);
-                foreach (var member in type.Members)
+                var cls = NativeMethods.PyList_GetItem(classes, i); // borrowed
+                if (cls == IntPtr.Zero)
                 {
-                    members.Add(Describe(type, member, owned));
+                    PythonException.ThrowIfPythonErrorOccurred();
                 }
 
-                var constructor = type.Constructor is null
-                    ? null
-                    : Callable(type.Constructor, type.Name, owned);
-
-                types.Add((type.Name, type.Doc, constructor, members));
-            }
-
-            var classes = CallHelper("_install", [module.Name, types]);
-            try
-            {
-                for (var i = 0; i < module.Types.Count; i++)
+                NativeMethods.Py_IncRef(cls);
+                if (_classes.TryGetValue(module.Types[i].Type, out var previous))
                 {
-                    var cls = NativeMethods.PyList_GetItem(classes, i); // borrowed
-                    if (cls == IntPtr.Zero)
-                    {
-                        PythonException.ThrowIfPythonErrorOccurred();
-                    }
-
-                    NativeMethods.Py_IncRef(cls);
-                    if (_classes.TryGetValue(module.Types[i].Type, out var previous))
-                    {
-                        NativeMethods.Py_DecRef(previous);
-                    }
-
-                    _classes[module.Types[i].Type] = cls;
+                    NativeMethods.Py_DecRef(previous);
                 }
-            }
-            finally
-            {
-                NativeMethods.Py_DecRef(classes);
+
+                _classes[module.Types[i].Type] = cls;
             }
         }
         finally
         {
-            foreach (var item in owned)
+            NativeMethods.Py_DecRef(classes);
+        }
+    }
+
+    /// <summary>Python objects held only for the duration of an installation.</summary>
+    private sealed class OwnedObjects : IDisposable
+    {
+        private readonly List<PyObject> _items = [];
+
+        internal PyObject Add(PyObject item)
+        {
+            _items.Add(item);
+            return item;
+        }
+
+        public void Dispose()
+        {
+            foreach (var item in _items)
             {
                 item.Dispose();
             }
+
+            _items.Clear();
         }
     }
 
     private static (string, string, object?, object?, string?) Describe(
-        PyExportedType type, PyExportedMember member, List<PyObject> owned)
+        PyExportedType type, PyExportedMember member, OwnedObjects owned)
     {
         var qualified = $"{type.Name}.{member.Name}";
 
@@ -314,12 +327,8 @@ internal static unsafe class PyExportRuntime
         };
     }
 
-    private static PyObject Callable(Delegate target, string name, List<PyObject> owned)
-    {
-        var callable = PyObject.FromNewReference(DelegateBridge.Create(target, name));
-        owned.Add(callable);
-        return callable;
-    }
+    private static PyObject Callable(Delegate target, string name, OwnedObjects owned) =>
+        owned.Add(PyObject.FromNewReference(DelegateBridge.Create(target, name)));
 
     /// <summary>
     /// Defines the helper module on first use, and caches what conversion needs from it.
@@ -412,6 +421,12 @@ internal static unsafe class PyExportRuntime
     }
 
     // ── Conversion ─────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Whether any assembly has registered an export. Read on every conversion to Python,
+    /// so a plain field rather than a dictionary query.
+    /// </summary>
+    internal static bool HasExports => _hasExports;
 
     /// <summary>
     /// Whether <paramref name="type"/>, or a base class of it, is exported. Cheap when

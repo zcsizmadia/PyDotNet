@@ -208,19 +208,9 @@ internal sealed class TypeMapping(string currentModule)
 
         if (named.IsTupleType && named.TupleElements.Length <= 7)
         {
-            var elements = new List<string>();
-            foreach (var element in named.TupleElements)
-            {
-                var mapped = Map(element.Type, toPython);
-                if (mapped is null)
-                {
-                    return null;
-                }
+            var elements = named.TupleElements.Select(element => Map(element.Type, toPython)).ToList();
 
-                elements.Add(mapped);
-            }
-
-            return $"tuple[{string.Join(", ", elements)}]";
+            return elements.Contains(null) ? null : $"tuple[{string.Join(", ", elements)}]";
         }
 
         return null;
