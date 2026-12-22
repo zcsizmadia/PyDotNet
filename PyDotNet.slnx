@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PyDotNet.DataFrames/PyDotNet.DataFrames.csproj" />
+    <Project Path="src/PyDotNet.Embedding/PyDotNet.Embedding.csproj" />
     <Project Path="src/PyDotNet.Extensions.Hosting/PyDotNet.Extensions.Hosting.csproj" />
     <Project Path="src/PyDotNet.Matplotlib/PyDotNet.Matplotlib.csproj" />
     <Project Path="src/PyDotNet.NumPy/PyDotNet.NumPy.csproj" />

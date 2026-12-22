@@ -1,0 +1,45 @@
+# pydotnet (preview)
+
+Load PyDotNet into a Python process: Python owns the process, and .NET is started inside
+it. This is Phase 1 of reverse hosting
+([#105](https://github.com/zcsizmadia/PyDotNet/issues/105),
+[#173](https://github.com/zcsizmadia/PyDotNet/issues/173)). It is not packaged yet; wheels
+are Phase 4.
+
+```python
+import pydotnet                         # starts .NET and attaches PyDotNet to this interpreter
+pydotnet.evaluate("sum(range(10))")     # '45', evaluated from C# through PyDotNet
+```
+
+The loader is the Python standard library only: `ctypes`, `nethost` and `hostfxr`. There
+is no compiled component and no dependency, which is why it does not use `clr_loader`.
+`clr_loader` depends on `cffi`, which ships only version-specific compiled wheels.
+
+## How it binds to this interpreter
+
+Embedded, PyDotNet loads libpython by path. Hosted, the interpreter is already running,
+and a path-loaded libpython could be a second, uninitialized copy: on Linux, `python` is
+often statically linked. `import pydotnet` passes the handle this interpreter's own
+symbols resolve through (`ctypes.pythonapi`: `sys.dllhandle` on Windows, `dlopen(NULL)`
+elsewhere), and every PyDotNet P/Invoke binds to that.
+
+At exit, an `atexit` hook detaches PyDotNet before the interpreter is finalized. It
+releases every Python reference .NET holds and stops PyDotNet touching the interpreter
+again, so a .NET finalizer that runs later does not call into a finalized interpreter.
+
+## Development
+
+```bash
+dotnet build src/PyDotNet.Embedding -c Release -f net11.0
+export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
+
+python -I python/tests/test_hosting.py -v
+```
+
+`PYDOTNET_EMBEDDING_DIR` names the directory holding `PyDotNet.Embedding.dll`, its
+`runtimeconfig.json` and `nethost`. Without it, the package looks in its own `_runtime`
+folder, where a wheel will put them.
+
+The tests use only `unittest` and run in CI on Windows, Linux x64 and arm64, and macOS,
+each with a GIL and a free-threaded Python
+([workflow](../.github/workflows/reverse-hosting.yml)).

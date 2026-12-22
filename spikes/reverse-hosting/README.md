@@ -20,7 +20,7 @@ python -I spikes/reverse-hosting/spike.py spikes/reverse-hosting/out
 `-I` runs Python in isolated mode, so nothing outside the standard library can be imported
 by accident. CI runs the same two commands on Windows, Linux x64 and arm64, and macOS, each
 with a GIL and a free-threaded Python 3.14
-([workflow](../../.github/workflows/reverse-hosting-spike.yml)).
+([workflow](../../.github/workflows/reverse-hosting.yml)).
 
 ## What it checks
 

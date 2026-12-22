@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The managed side of reverse hosting (#105, Phase 1 in #173): the entry points a Python
+    process calls after loading the CLR through nethost and hostfxr.
+
+    Every framework PyDotNet targets, like the rest of src/. Each output folder carries its
+    own runtimeconfig.json, and hostfxr starts the runtime that one names, so a host picks
+    the folder for the .NET it has. Not packed yet; how it ships is Phase 4.
+  -->
+
+  <PropertyGroup>
+    <TargetFrameworks>$(DefaultTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>PyDotNet.Embedding</RootNamespace>
+    <AssemblyName>PyDotNet.Embedding</AssemblyName>
+    <Description>Entry points for loading PyDotNet into a Python process.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <!-- Emits a runtimeconfig.json for a library, which hostfxr needs to start a runtime. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../PyDotNet/PyDotNet.csproj" />
+  </ItemGroup>
+
+  <!--
+    Ships nethost next to the assemblies, as a wheel will. It comes from the apphost pack
+    the SDK installs for its own RID, so no package download is needed.
+  -->
+  <PropertyGroup>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('Windows'))">nethost.dll</_NetHostName>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libnethost.so</_NetHostName>
+    <_NetHostName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libnethost.dylib</_NetHostName>
+    <_NetHostPath>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(NETCoreSdkRuntimeIdentifier)/$(BundledNETCoreAppPackageVersion)/runtimes/$(NETCoreSdkRuntimeIdentifier)/native/$(_NetHostName)</_NetHostPath>
+  </PropertyGroup>
+
+  <!-- Per framework only: the outer, multi-targeting build has no output directory. -->
+  <Target Name="CopyNetHost" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
+    <Error Condition="!Exists('$(_NetHostPath)')" Text="nethost not found at $(_NetHostPath)" />
+    <Copy SourceFiles="$(_NetHostPath)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

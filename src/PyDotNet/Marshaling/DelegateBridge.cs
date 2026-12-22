@@ -616,6 +616,12 @@ internal static unsafe class DelegateBridge
     /// Starts an asynchronous delegate and returns a new reference to the
     /// <c>asyncio.Future</c> Python will await. The caller holds the GIL.
     /// </summary>
+    /// <remarks>
+    /// Returns <see cref="IntPtr.Zero"/> with a Python error set, or throws, if the call
+    /// cannot be started. Throwing is safe because the only caller is
+    /// <see cref="Trampoline"/>, whose catch converts the exception into a Python error at
+    /// the unmanaged boundary. Doing that here too would duplicate it.
+    /// </remarks>
     private static IntPtr InvokeAsync(CallbackContext context, object?[] values)
     {
         var future = CallAsyncHelper(AsyncHelperName);
@@ -626,72 +632,64 @@ internal static unsafe class DelegateBridge
         }
 
         CallbackCancellation? cancellation = null;
-        if (context.CancellationParameter >= 0)
-        {
-            cancellation = new CallbackCancellation();
-            if (!TryLinkCancellation(future, cancellation))
-            {
-                cancellation.Dispose();
-                NativeMethods.Py_DecRef(future);
-                return IntPtr.Zero;
-            }
 
-            values[context.CancellationParameter] = cancellation.Token;
-        }
-
-        Task<object?> task;
+        // Until the future is handed to Python and the continuation, this method owns it and
+        // the token source. Every way out short of that, a throw included, releases both.
+        var handedOff = false;
         try
         {
+            if (context.CancellationParameter >= 0)
+            {
+                cancellation = new CallbackCancellation();
+                if (!TryLinkCancellation(future, cancellation))
+                {
+                    return IntPtr.Zero;
+                }
+
+                values[context.CancellationParameter] = cancellation.Token;
+            }
+
             // The delegate may throw before it ever returns a task. That failure is the
             // caller's, synchronously, rather than something to complete the future with.
-            task = context.Awaiter!(context.Invoke(context.Target, values));
-        }
-        catch (Exception ex)
-        {
-            cancellation?.Dispose();
-            NativeMethods.Py_DecRef(future);
-            SetErrorFrom(ex);
-            return IntPtr.Zero;
-        }
+            var task = context.Awaiter!(context.Invoke(context.Target, values));
 
-        // One reference for Python, one for the continuation: it runs on a thread pool
-        // thread that has to re-acquire the GIL, so it cannot borrow the caller's.
-        NativeMethods.Py_IncRef(future);
+            // One reference for Python, one for the continuation: it runs on a thread pool
+            // thread that has to re-acquire the GIL, so it cannot borrow the caller's.
+            NativeMethods.Py_IncRef(future);
 
-        if (cancellation is null)
-        {
-            _ = task.ContinueWith(
-                static (completed, state) => SettleFuture((IntPtr)state!, completed),
-                future,
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-        else
-        {
             _ = task.ContinueWith(
                 static (completed, state) =>
                 {
-                    var (pending, source) = ((IntPtr, CallbackCancellation))state!;
+                    var (pending, source) = ((IntPtr, CallbackCancellation?))state!;
 
                     // The task is done with the token, so the source can go. Settling
                     // the future afterwards is unaffected: it does not use the token.
-                    source.Dispose();
+                    source?.Dispose();
                     SettleFuture(pending, completed);
                 },
                 (future, cancellation),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
-        }
 
-        return future;
+            handedOff = true;
+            return future;
+        }
+        finally
+        {
+            if (!handedOff)
+            {
+                cancellation?.Dispose();
+                NativeMethods.Py_DecRef(future);
+            }
+        }
     }
 
     /// <summary>
     /// Arranges for <paramref name="cancellation"/> to be cancelled when Python cancels
     /// <paramref name="future"/>. Returns <see langword="false"/> with a Python error set if
-    /// it could not be arranged. The caller holds the GIL.
+    /// the Python side refused, and throws if the callable could not be created; the caller
+    /// releases what it owns either way. The caller holds the GIL.
     /// </summary>
     /// <remarks>
     /// The callable handed to Python closes over <paramref name="cancellation"/> alone, not
@@ -700,18 +698,7 @@ internal static unsafe class DelegateBridge
     /// </remarks>
     private static bool TryLinkCancellation(IntPtr future, CallbackCancellation cancellation)
     {
-        IntPtr cancel;
-        try
-        {
-            cancel = Create(new Action(cancellation.RequestCancel));
-        }
-        catch (Exception ex)
-        {
-            // Reported rather than thrown, so the caller can release the future it holds.
-            SetErrorFrom(ex);
-            return false;
-        }
-
+        var cancel = Create(new Action(cancellation.RequestCancel));
         try
         {
             var linked = CallAsyncHelper(AsyncLinkCancelName, future, cancel);
@@ -793,10 +780,12 @@ internal static unsafe class DelegateBridge
             {
                 _source.Cancel();
             }
-            catch
+            catch (AggregateException)
             {
-                // A callback registered on the token threw. There is no caller to report it
-                // to: the Python side has already been told the call was cancelled.
+                // A callback registered on the token threw; Cancel() collects every such
+                // failure into one AggregateException. There is no caller to report it to:
+                // the Python side has already been told the call was cancelled. Nothing else
+                // can reach here: disposal waits for this method, so the source is live.
             }
             finally
             {
