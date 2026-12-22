@@ -11,6 +11,21 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Exporting C# classes to Python (preview).** Mark a class with `[PyExport]` and the
+  source generator, which now ships inside the PyDotNet package, projects it at build
+  time:
+  - its constructor, methods, properties, fields and constants, with `snake_case` names,
+    keyword arguments, defaults and docstrings from XML comments;
+  - a `.pyi` stub of the module.
+
+  A member the projection cannot express is a build error (`PYX001`–`PYX010`) rather
+  than being left out. Python loads the assembly with `pydotnet.load()` (reverse hosting,
+  #105). See [Exporting C# classes to Python](docs/exports.md).
+  ([#175](https://github.com/zcsizmadia/PyDotNet/issues/175))
+- **`Nullable<T>` parameters.** A Python value converts to `int?` and the other nullable
+  value types, with `None` becoming `null`. Previously such a parameter could not be
+  converted at all. ([#175](https://github.com/zcsizmadia/PyDotNet/issues/175))
+
 - **Cancelling an async callback from Python cancels its .NET work.** A delegate returning a
   task that has a trailing `CancellationToken` parameter now receives a token that is
   cancelled when Python cancels the future: `asyncio.wait_for` timing out, `task.cancel()`,

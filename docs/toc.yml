@@ -10,6 +10,8 @@
   href: callbacks.md
 - name: Hosting and dependency injection
   href: hosting.md
+- name: Exporting C# classes to Python (preview)
+  href: exports.md
 - name: Performance
   href: performance.md
 - name: Observability

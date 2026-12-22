@@ -4,6 +4,9 @@ Importing the package starts the .NET runtime in-process and attaches PyDotNet t
 interpreter (reverse hosting, #105; Phase 1 is #173). Standard library only: the runtime
 is reached through ctypes, nethost and hostfxr, with no compiler and no dependencies.
 
+C# classes marked [PyExport] are loaded with load(), which returns the Python module the
+assembly exports (Phase 2a, #175). The module is also importable by name afterwards.
+
 The managed files (PyDotNet.Embedding.dll, its runtimeconfig.json, nethost) are found in
 the directory named by the PYDOTNET_EMBEDDING_DIR environment variable, or in a _runtime
 folder inside this package, which is where a wheel will put them.
@@ -11,11 +14,12 @@ folder inside this package, which is where a wheel will put them.
 
 import atexit
 import ctypes
+import importlib
 import os
 import sys
 import threading
 
-__all__ = ["evaluate", "runtime_directory"]
+__all__ = ["evaluate", "load", "runtime_directory", "stub"]
 
 _ASSEMBLY = "PyDotNet.Embedding"
 _TYPE = f"PyDotNet.Embedding.EntryPoints, {_ASSEMBLY}"
@@ -59,6 +63,8 @@ _SIGNATURES = {
     "Detach": (ctypes.c_char_p, ctypes.c_int32),
     "Evaluate": (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32),
     "Retain": (ctypes.c_char_p, ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32),
+    "Load": (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32),
+    "Stub": (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32),
 }
 
 
@@ -220,6 +226,28 @@ def evaluate(expression):
     if status < 0:
         raise RuntimeError(text)
     return text
+
+
+def load(path):
+    """Loads a .NET assembly built with [PyExport] classes and returns its Python module.
+
+    The module is named by the assembly's [assembly: PyModule] attribute, or after the
+    assembly, and can be imported by that name once loaded. Loading the same assembly
+    again returns the same module.
+    """
+    status, text = _runtime.call("Load", os.fsencode(os.path.abspath(path)))
+    if status < 0:
+        raise ImportError(f"pydotnet: cannot load {path}: {text}")
+    return importlib.import_module(text)
+
+
+def stub(path):
+    """Returns (module_name, stub_text): the .pyi stub generated when the assembly was built."""
+    status, text = _runtime.call("Stub", os.fsencode(os.path.abspath(path)))
+    if status < 0:
+        raise ImportError(f"pydotnet: cannot read the stub of {path}: {text}")
+    module, _, body = text.partition("\n")
+    return module, body
 
 
 def _retain(expression, abandoned=0):

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- [PyExport] classes for the Python-hosted tests in python/tests, which load the
+       built assembly with pydotnet.load(). A consumer gets the generator from the PyDotNet
+       package; inside the repository it is referenced as an analyzer directly. -->
+  <PropertyGroup>
+    <TargetFrameworks>$(DefaultTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>PyDotNet.Hosting.TestLibrary</RootNamespace>
+    <AssemblyName>PyDotNet.Hosting.TestLibrary</AssemblyName>
+    <NoWarn>$(NoWarn);CS1591;CA1822</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
+    <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

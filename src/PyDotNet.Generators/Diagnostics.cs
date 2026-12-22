@@ -1,0 +1,94 @@
+using Microsoft.CodeAnalysis;
+
+namespace PyDotNet.Generators;
+
+/// <summary>
+/// The errors the generator reports. Each names the member and says how to resolve it:
+/// a construct the projection cannot express is never skipped silently.
+/// </summary>
+internal static class Diagnostics
+{
+    private const string Category = "PyDotNet.Exports";
+
+    private const string Resolve = " Exclude it with [PyIgnore], or change it.";
+
+    internal static readonly DiagnosticDescriptor UnsupportedType = new(
+        "PYX001",
+        "Type cannot be exported",
+        "'{0}' cannot be exported to Python: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor MultipleConstructors = new(
+        "PYX002",
+        "More than one public constructor",
+        "'{0}' has more than one public constructor, and Python has no overloading. Mark all but one with [PyIgnore].",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UnsupportedMember = new(
+        "PYX003",
+        "Member cannot be projected",
+        "'{0}' cannot be projected to Python: {1}." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UnsupportedParameterType = new(
+        "PYX004",
+        "Parameter type cannot cross to .NET",
+        "Parameter '{1}' of '{0}' has type '{2}', which PyDotNet cannot convert from Python." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UnsupportedReturnType = new(
+        "PYX005",
+        "Type cannot cross to Python",
+        "'{0}' has type '{1}', which PyDotNet cannot convert to Python." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ByRefParameter = new(
+        "PYX006",
+        "By-reference parameter",
+        "Parameter '{1}' of '{0}' is passed by reference, which has no Python equivalent." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor GenericMethod = new(
+        "PYX007",
+        "Generic method",
+        "'{0}' is generic, and Python cannot name a type argument." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor NameCollision = new(
+        "PYX008",
+        "Python name collision",
+        "'{0}' and '{1}' both project to the Python name '{2}'. Rename one with [PyName], or exclude it with [PyIgnore].",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor InvalidName = new(
+        "PYX009",
+        "Invalid Python name",
+        "'{0}' is not a valid Python identifier",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor TooManyParameters = new(
+        "PYX010",
+        "Too many parameters",
+        "'{0}' has more parameters than a delegate can carry (16, counting the instance)." + Resolve,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+}

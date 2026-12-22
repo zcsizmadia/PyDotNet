@@ -1,0 +1,192 @@
+"""Python-hosted tests for [PyExport] classes loaded with pydotnet.load() (#175).
+
+Standard library only. Run from the repository root, after building
+src/PyDotNet.Embedding and tests/PyDotNet.Hosting.TestLibrary for the same framework:
+
+    PYDOTNET_EMBEDDING_DIR=<embedding output> \\
+    PYDOTNET_TEST_LIBRARY=<test library output>/PyDotNet.Hosting.TestLibrary.dll \\
+    python -I python/tests/test_exports.py -v
+"""
+
+import asyncio
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
+import unittest
+
+PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PACKAGE_ROOT not in sys.path:
+    sys.path.insert(0, PACKAGE_ROOT)
+
+import pydotnet  # noqa: E402  (the import is what starts .NET)
+
+LIBRARY = os.environ.get("PYDOTNET_TEST_LIBRARY")
+
+
+def run_child(code, timeout=120):
+    """Runs code in a fresh interpreter that imports pydotnet, and returns the result."""
+    script = f"import sys; sys.path.insert(0, {PACKAGE_ROOT!r})\n" + textwrap.dedent(code)
+    return subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        capture_output=True, text=True, timeout=timeout,
+        env={**os.environ, "PYTHONFAULTHANDLER": "1"},
+    )
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class LoadTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = pydotnet.load(LIBRARY)
+
+    def test_load_returns_the_named_module(self):
+        self.assertEqual(self.module.__name__, "hosting_testlib")
+        self.assertEqual(self.module.__all__, ["Calculator"])
+
+    def test_module_is_importable_and_loading_again_returns_it(self):
+        import hosting_testlib
+        self.assertIs(hosting_testlib, self.module)
+        self.assertIs(pydotnet.load(LIBRARY), self.module)
+
+    def test_assembly_without_exports_is_refused(self):
+        embedding = os.path.join(pydotnet.runtime_directory(), "PyDotNet.Embedding.dll")
+        with self.assertRaises(ImportError) as caught:
+            pydotnet.load(embedding)
+        self.assertIn("exports nothing", str(caught.exception))
+
+    def test_missing_assembly_is_refused(self):
+        with self.assertRaises(ImportError):
+            pydotnet.load(os.path.join(tempfile.gettempdir(), "no-such-assembly.dll"))
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class CalculatorTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.Calculator = pydotnet.load(LIBRARY).Calculator
+
+    def test_construct_call_and_properties(self):
+        calc = self.Calculator(10)
+        self.assertEqual(calc.add(5), 15)
+        self.assertEqual(calc.add(value=1.5), 16.5)
+        self.assertEqual(calc.total, 16.5)
+        calc.total = 2
+        self.assertEqual(calc.total, 2)
+        self.assertEqual(calc.operations, 2)
+        with self.assertRaises(AttributeError):
+            calc.operations = 0
+        self.assertEqual(self.Calculator().total, 0)
+
+    def test_docstrings_and_str(self):
+        self.assertEqual(self.Calculator.__doc__, "A running total, exported to the hosting Python process.")
+        self.assertEqual(self.Calculator.add.__doc__, "Adds value to the total.")
+        self.assertEqual(str(self.Calculator(3)), "Calculator(total=3)")
+
+    def test_static_methods(self):
+        self.assertTrue(self.Calculator.version())
+
+    def test_exported_instances_round_trip(self):
+        a = self.Calculator(1)
+        b = a.fork()
+        self.assertIsInstance(b, self.Calculator)
+        b.add(1)
+        self.assertEqual(self.Calculator.sum([a, b]), 3)
+
+    def test_dotnet_exceptions_surface(self):
+        with self.assertRaises(Exception) as caught:
+            self.Calculator(1).divide(0)
+        self.assertIn("cannot divide the total by zero", str(caught.exception))
+
+    def test_binding_errors_are_type_errors(self):
+        with self.assertRaises(TypeError):
+            self.Calculator().add()
+        with self.assertRaises(TypeError):
+            self.Calculator().add("not a number")
+
+    def test_async_method_is_awaitable(self):
+        calc = self.Calculator(1)
+
+        async def main():
+            return await calc.add_slowly_async(2, 10)
+
+        self.assertEqual(asyncio.run(main()), 3)
+
+    def test_cancelling_the_await_cancels_the_task(self):
+        calc = self.Calculator(1)
+
+        async def main():
+            with self.assertRaises((asyncio.TimeoutError, TimeoutError)):
+                await asyncio.wait_for(calc.add_slowly_async(5, 60_000), 0.2)
+
+        asyncio.run(main())
+        self.assertEqual(calc.total, 1)
+
+    def test_calls_from_other_threads(self):
+        calculators = [self.Calculator() for _ in range(8)]
+        errors = []
+
+        def worker(calc):
+            try:
+                for _ in range(100):
+                    calc.add(1)
+            except Exception as e:  # noqa: BLE001  (reported below)
+                errors.append(e)
+
+        threads = [threading.Thread(target=worker, args=(c,)) for c in calculators]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual([c.total for c in calculators], [100] * 8)
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class StubTests(unittest.TestCase):
+
+    def test_stub_is_the_generated_one(self):
+        module, text = pydotnet.stub(LIBRARY)
+        self.assertEqual(module, "hosting_testlib")
+        self.assertIn("class Calculator:", text)
+        self.assertIn("def add(self, value: float) -> float:", text)
+        self.assertIn("def add_slowly_async(self, value: float, delay_milliseconds: int) -> Awaitable[float]: ...", text)
+
+    def test_stubgen_writes_the_pyi_and_it_parses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, "-m", "pydotnet", "stubgen", LIBRARY, "-o", directory],
+                capture_output=True, text=True, timeout=120,
+                env={**os.environ, "PYTHONPATH": PACKAGE_ROOT},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            path = os.path.join(directory, "hosting_testlib.pyi")
+            with open(path, encoding="utf-8") as file:
+                source = file.read()
+            compile(source, path, "exec")
+            self.assertIn("class Calculator:", source)
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class ExitTests(unittest.TestCase):
+
+    def test_exit_while_python_holds_dotnet_objects(self):
+        result = run_child(f"""
+            import pydotnet
+            lib = pydotnet.load({LIBRARY!r})
+            kept = [lib.Calculator(i) for i in range(1000)]
+            print(sum(c.add(1) for c in kept))
+        """)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(float(sum(range(1, 1001)))))
+        self.assertNotIn("Traceback", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

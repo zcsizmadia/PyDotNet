@@ -1,0 +1,745 @@
+using System.Globalization;
+using System.Text;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace PyDotNet.Generators;
+
+/// <summary>
+/// Analyzes one <c>[PyExport]</c> class and produces its registration, the static wrapper
+/// methods Python calls, and its part of the stub.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every member goes through a generated static method rather than a lambda. The wrapper's
+/// parameters carry the Python names and the original default values, and
+/// <c>DelegateBridge</c> binds keyword arguments and fills in defaults from exactly those,
+/// so the Python signature is decided here, at build time.
+/// </para>
+/// </remarks>
+internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping mapping, List<Diagnostic> diagnostics)
+{
+    // Func and Action carry at most 16 parameters.
+    private const int MaxDelegateParameters = 16;
+
+    private static readonly SymbolDisplayFormat _qualified = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    private readonly Dictionary<string, ISymbol> _names = new(StringComparer.Ordinal);
+    private readonly StringBuilder _members = new();
+    private readonly StringBuilder _wrappers = new();
+    private readonly StringBuilder _stubBody = new();
+    private string _constructor = "null";
+    private int _wrapperCount;
+    private bool _failed;
+
+    internal string PythonName { get; private set; } = type.Name;
+
+    internal string Registration { get; private set; } = string.Empty;
+
+    internal string Wrappers => _wrappers.ToString();
+
+    internal string Stub { get; private set; } = string.Empty;
+
+    private string TypeName => type.ToDisplayString(_qualified);
+
+    /// <summary>Returns <see langword="false"/> if the class cannot be exported at all.</summary>
+    internal bool Analyze()
+    {
+        if (!CheckType())
+        {
+            return false;
+        }
+
+        PythonName = Naming.ExplicitName(type) ?? type.Name;
+        if (!Naming.IsValidIdentifier(PythonName))
+        {
+            Report(Diagnostics.InvalidName, type, PythonName);
+            return false;
+        }
+
+        var constructors = new List<IMethodSymbol>();
+
+        foreach (var member in type.GetMembers())
+        {
+            if (member.DeclaredAccessibility != Accessibility.Public ||
+                Naming.HasAttribute(member, PyExportGenerator.IgnoreAttribute))
+            {
+                continue;
+            }
+
+            switch (member)
+            {
+                case IMethodSymbol { MethodKind: MethodKind.Constructor, IsStatic: false } constructor:
+                    constructors.Add(constructor);
+                    break;
+
+                case IMethodSymbol method:
+                    AddMethod(method);
+                    break;
+
+                case IPropertySymbol property:
+                    AddProperty(property);
+                    break;
+
+                case IFieldSymbol field:
+                    AddField(field);
+                    break;
+
+                case IEventSymbol:
+                    Report(Diagnostics.UnsupportedMember, member, Label(member), "events are not supported");
+                    break;
+            }
+        }
+
+        AddConstructor(constructors);
+
+        var doc = DocComments.Summary(type);
+
+        Registration = new StringBuilder()
+            .Append("                    new global::PyDotNet.Exports.PyExportedType(\n")
+            .Append("                        typeof(").Append(TypeName).Append("),\n")
+            .Append("                        ").Append(PyExportGenerator.Literal(PythonName)).Append(",\n")
+            .Append("                        ").Append(PyExportGenerator.Literal(doc)).Append(",\n")
+            .Append("                        ").Append(_constructor).Append(",\n")
+            .Append("                        new global::PyDotNet.Exports.PyExportedMember[]\n")
+            .Append("                        {\n")
+            .Append(_members)
+            .Append("                        }),\n")
+            .ToString();
+
+        var stub = new StringBuilder();
+        stub.Append("class ").Append(PythonName).Append(":\n");
+        if (doc is not null)
+        {
+            stub.Append(Docstring(doc, "    "));
+        }
+
+        if (_stubBody.Length == 0)
+        {
+            stub.Append("    ...\n");
+        }
+        else
+        {
+            stub.Append(_stubBody);
+        }
+
+        Stub = stub.ToString();
+
+        return !_failed;
+    }
+
+    private bool CheckType()
+    {
+        string? reason = null;
+
+        if (type.TypeKind != TypeKind.Class)
+        {
+            reason = "only classes can be exported";
+        }
+        else if (type.IsAbstract && !type.IsStatic)
+        {
+            reason = "abstract classes cannot be exported";
+        }
+        else if (type.IsGenericType)
+        {
+            reason = "generic classes cannot be exported";
+        }
+        else if (type.ContainingType is not null)
+        {
+            reason = "nested classes cannot be exported";
+        }
+        else if (type.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
+        {
+            reason = "the class must be public or internal";
+        }
+
+        if (reason is null)
+        {
+            return true;
+        }
+
+        Report(Diagnostics.UnsupportedType, type, type.ToDisplayString(), reason);
+        return false;
+    }
+
+    // ── Members ────────────────────────────────────────────────────────────
+
+    private void AddMethod(IMethodSymbol method)
+    {
+        switch (method.MethodKind)
+        {
+            case MethodKind.Ordinary:
+                break;
+
+            case MethodKind.UserDefinedOperator or MethodKind.Conversion when !method.IsImplicitlyDeclared:
+                Report(Diagnostics.UnsupportedMember, method, Label(method), "operators are not supported");
+                return;
+
+            default:
+                // Accessors arrive through their property or event, and the rest have no
+                // Python counterpart.
+                return;
+        }
+
+        // A record's synthesized members: equality and ToString are covered below, and
+        // Deconstruct and the clone method mean nothing in Python.
+        if (method.IsImplicitlyDeclared)
+        {
+            return;
+        }
+
+        if (method.IsOverride && method.Name == "ToString" && method.Parameters.Length == 0)
+        {
+            AddStr(method);
+            return;
+        }
+
+        // Equality and hashing reach Equals and GetHashCode through __eq__ and __hash__ on
+        // every exported class, so an override of either is already in effect.
+        if (method.IsOverride &&
+            ((method.Name == "Equals" && method.Parameters.Length == 1) ||
+             (method.Name == "GetHashCode" && method.Parameters.Length == 0)))
+        {
+            return;
+        }
+
+        if (method.IsGenericMethod)
+        {
+            Report(Diagnostics.GenericMethod, method, Label(method));
+            return;
+        }
+
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly)
+        {
+            Report(Diagnostics.UnsupportedMember, method, Label(method), "it returns by reference");
+            return;
+        }
+
+        var name = MemberName(method, Naming.AvoidKeyword(Naming.ToSnakeCase(method.Name)));
+        var parameters = Parameters(method, method.IsStatic ? 0 : 1);
+        var returns = mapping.MethodReturn(method.ReturnType);
+
+        if (returns is null)
+        {
+            Report(Diagnostics.UnsupportedReturnType, method, Label(method), method.ReturnType.ToDisplayString());
+        }
+
+        if (name is null || parameters is null || returns is null)
+        {
+            return;
+        }
+
+        var wrapper = NextWrapper();
+        var returnsVoid = method.ReturnsVoid;
+        var returnType = returnsVoid ? "void" : method.ReturnType.ToDisplayString(_qualified);
+        var receiver = method.IsStatic ? TypeName : "self";
+
+        var signature = new List<string>();
+        var delegateTypes = new List<string>();
+        if (!method.IsStatic)
+        {
+            signature.Add(TypeName + " self");
+            delegateTypes.Add(TypeName);
+        }
+
+        signature.AddRange(parameters.Select(p => p.Declaration));
+        delegateTypes.AddRange(parameters.Select(p => p.TypeName));
+
+        _wrappers
+            .Append("\n        private static ").Append(returnType).Append(' ').Append(wrapper)
+            .Append('(').Append(string.Join(", ", signature)).Append(") =>\n")
+            .Append("            ").Append(receiver).Append('.').Append(Naming.CSharpIdentifier(method.Name))
+            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Argument))).Append(");\n");
+
+        var factory = method.IsStatic ? "StaticMethod" : "Method";
+        var doc = DocComments.Summary(method);
+
+        _members
+            .Append("                            global::PyDotNet.Exports.PyExportedMember.").Append(factory).Append('(')
+            .Append(PyExportGenerator.Literal(name)).Append(", ")
+            .Append("new ").Append(DelegateType(delegateTypes, returnsVoid ? null : returnType)).Append('(').Append(wrapper).Append("), ")
+            .Append(PyExportGenerator.Literal(doc)).Append("),\n");
+
+        var stubParameters = new List<string>();
+        if (!method.IsStatic)
+        {
+            stubParameters.Add("self");
+        }
+
+        stubParameters.AddRange(parameters.Where(p => p.Stub is not null).Select(p => p.Stub!));
+
+        _stubBody.Append('\n');
+        if (method.IsStatic)
+        {
+            _stubBody.Append("    @staticmethod\n");
+        }
+
+        _stubBody.Append("    def ").Append(name).Append('(').Append(string.Join(", ", stubParameters)).Append(") -> ").Append(returns).Append(':');
+        AppendStubBody(doc);
+    }
+
+    private void AddStr(IMethodSymbol method)
+    {
+        if (!Claim("__str__", method))
+        {
+            return;
+        }
+
+        var wrapper = NextWrapper();
+        _wrappers
+            .Append("\n        private static string ").Append(wrapper).Append('(').Append(TypeName).Append(" self) =>\n")
+            .Append("            self.ToString() ?? string.Empty;\n");
+
+        _members
+            .Append("                            global::PyDotNet.Exports.PyExportedMember.Str(")
+            .Append("new global::System.Func<").Append(TypeName).Append(", string>(").Append(wrapper).Append(")),\n");
+
+        _stubBody.Append("\n    def __str__(self) -> str: ...\n");
+    }
+
+    private void AddProperty(IPropertySymbol property)
+    {
+        if (property.IsIndexer)
+        {
+            Report(Diagnostics.UnsupportedMember, property, Label(property), "indexers are not supported");
+            return;
+        }
+
+        if (property.IsStatic)
+        {
+            Report(Diagnostics.UnsupportedMember, property, Label(property), "static properties are not supported");
+            return;
+        }
+
+        if (property.GetMethod is not { DeclaredAccessibility: Accessibility.Public })
+        {
+            Report(Diagnostics.UnsupportedMember, property, Label(property), "write-only properties are not supported");
+            return;
+        }
+
+        if (property.ReturnsByRef || property.ReturnsByRefReadonly)
+        {
+            Report(Diagnostics.UnsupportedMember, property, Label(property), "it returns by reference");
+            return;
+        }
+
+        var settable = property.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false };
+        AddInstanceValue(property, property.Type, settable);
+    }
+
+    private void AddField(IFieldSymbol field)
+    {
+        if (field.IsImplicitlyDeclared)
+        {
+            return;
+        }
+
+        if (field.IsConst)
+        {
+            AddConstant(field);
+            return;
+        }
+
+        if (field.IsStatic)
+        {
+            Report(Diagnostics.UnsupportedMember, field, Label(field), "static fields are not supported; a const is");
+            return;
+        }
+
+        AddInstanceValue(field, field.Type, settable: !field.IsReadOnly);
+    }
+
+    /// <summary>A property, or an instance field projected as one.</summary>
+    private void AddInstanceValue(ISymbol member, ITypeSymbol valueType, bool settable)
+    {
+        var name = MemberName(member, Naming.AvoidKeyword(Naming.ToSnakeCase(member.Name)));
+        var getType = mapping.Return(valueType);
+        var setType = settable ? mapping.Parameter(valueType) : null;
+
+        if (getType is null)
+        {
+            Report(Diagnostics.UnsupportedReturnType, member, Label(member), valueType.ToDisplayString());
+        }
+        else if (settable && setType is null)
+        {
+            Report(Diagnostics.UnsupportedParameterType, member, Label(member), "value", valueType.ToDisplayString());
+        }
+
+        if (name is null || getType is null || (settable && setType is null))
+        {
+            return;
+        }
+
+        var valueTypeName = valueType.ToDisplayString(_qualified);
+        var memberName = Naming.CSharpIdentifier(member.Name);
+
+        var getter = NextWrapper();
+        _wrappers
+            .Append("\n        private static ").Append(valueTypeName).Append(' ').Append(getter)
+            .Append('(').Append(TypeName).Append(" self) =>\n")
+            .Append("            self.").Append(memberName).Append(";\n");
+
+        var setterExpression = "null";
+        if (settable)
+        {
+            var setter = NextWrapper();
+            _wrappers
+                .Append("\n        private static void ").Append(setter)
+                .Append('(').Append(TypeName).Append(" self, ").Append(valueTypeName).Append(" value) =>\n")
+                .Append("            self.").Append(memberName).Append(" = value;\n");
+
+            setterExpression = $"new global::System.Action<{TypeName}, {valueTypeName}>({setter})";
+        }
+
+        var doc = DocComments.Summary(member);
+
+        _members
+            .Append("                            global::PyDotNet.Exports.PyExportedMember.Property(")
+            .Append(PyExportGenerator.Literal(name)).Append(", ")
+            .Append("new global::System.Func<").Append(TypeName).Append(", ").Append(valueTypeName).Append(">(").Append(getter).Append("), ")
+            .Append(setterExpression).Append(", ")
+            .Append(PyExportGenerator.Literal(doc)).Append("),\n");
+
+        _stubBody.Append("\n    @property\n    def ").Append(name).Append("(self) -> ").Append(getType).Append(':');
+        AppendStubBody(doc);
+
+        if (settable)
+        {
+            _stubBody.Append("    @").Append(name).Append(".setter\n    def ").Append(name)
+                .Append("(self, value: ").Append(setType).Append(") -> None: ...\n");
+        }
+    }
+
+    private void AddConstant(IFieldSymbol field)
+    {
+        var name = MemberName(field, Naming.AvoidKeyword(Naming.ToSnakeCase(field.Name).ToUpperInvariant()));
+        var pythonType = mapping.Return(field.Type);
+
+        if (pythonType is null)
+        {
+            Report(Diagnostics.UnsupportedReturnType, field, Label(field), field.Type.ToDisplayString());
+        }
+
+        if (name is null || pythonType is null)
+        {
+            return;
+        }
+
+        var doc = DocComments.Summary(field);
+
+        _members
+            .Append("                            global::PyDotNet.Exports.PyExportedMember.Constant(")
+            .Append(PyExportGenerator.Literal(name)).Append(", ")
+            .Append(TypeName).Append('.').Append(Naming.CSharpIdentifier(field.Name)).Append(", ")
+            .Append(PyExportGenerator.Literal(doc)).Append("),\n");
+
+        mapping.Imports.Add("from typing import Final");
+        _stubBody.Append("\n    ").Append(name).Append(": Final[").Append(pythonType).Append("]\n");
+        if (doc is not null)
+        {
+            _stubBody.Append(Docstring(doc, "    "));
+        }
+    }
+
+    private void AddConstructor(List<IMethodSymbol> constructors)
+    {
+        if (type.IsStatic || constructors.Count == 0)
+        {
+            return;
+        }
+
+        if (constructors.Count > 1)
+        {
+            Report(Diagnostics.MultipleConstructors, type, type.ToDisplayString());
+            return;
+        }
+
+        var constructor = constructors[0];
+
+        if (HasRequiredMembers() && !Naming.HasAttribute(constructor, "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
+        {
+            Report(
+                Diagnostics.UnsupportedMember,
+                constructor,
+                Label(constructor),
+                "the class has required members, which a constructor call from Python cannot set");
+            return;
+        }
+
+        var parameters = Parameters(constructor, 0);
+        if (parameters is null)
+        {
+            return;
+        }
+
+        var wrapper = NextWrapper();
+        _wrappers
+            .Append("\n        private static ").Append(TypeName).Append(' ').Append(wrapper)
+            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Declaration))).Append(") =>\n")
+            .Append("            new ").Append(TypeName)
+            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Argument))).Append(");\n");
+
+        _constructor = $"new {DelegateType(parameters.Select(p => p.TypeName).ToList(), TypeName)}({wrapper})";
+
+        var stubParameters = new List<string> { "self" };
+        stubParameters.AddRange(parameters.Where(p => p.Stub is not null).Select(p => p.Stub!));
+
+        var doc = DocComments.Summary(constructor);
+
+        // First, ahead of the members, where a reader looks for it.
+        var stub = new StringBuilder();
+        stub.Append("\n    def __init__(").Append(string.Join(", ", stubParameters)).Append(") -> None:");
+        if (doc is null)
+        {
+            stub.Append(" ...\n");
+        }
+        else
+        {
+            stub.Append('\n').Append(Docstring(doc, "        ")).Append("        ...\n");
+        }
+
+        _stubBody.Insert(0, stub.ToString());
+    }
+
+    private bool HasRequiredMembers()
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // ── Parameters ─────────────────────────────────────────────────────────
+
+    private sealed class Parameter(string declaration, string typeName, string argument, string? stub)
+    {
+        /// <summary>The wrapper's parameter declaration.</summary>
+        internal string Declaration { get; } = declaration;
+
+        /// <summary>The type, for the delegate.</summary>
+        internal string TypeName { get; } = typeName;
+
+        /// <summary>How the wrapper passes it on.</summary>
+        internal string Argument { get; } = argument;
+
+        /// <summary>The stub's parameter, or null for one Python does not supply.</summary>
+        internal string? Stub { get; } = stub;
+    }
+
+    /// <summary>
+    /// The wrapper parameters for <paramref name="method"/>, or <see langword="null"/>
+    /// after reporting why it cannot be projected.
+    /// </summary>
+    /// <param name="method">The method or constructor.</param>
+    /// <param name="leading">Parameters the wrapper adds first: one for the instance.</param>
+    private List<Parameter>? Parameters(IMethodSymbol method, int leading)
+    {
+        if (method.Parameters.Length + leading > MaxDelegateParameters)
+        {
+            Report(Diagnostics.TooManyParameters, method, Label(method));
+            return null;
+        }
+
+        var result = new List<Parameter>();
+        var used = new HashSet<string>(StringComparer.Ordinal) { "self" };
+        var ok = true;
+
+        for (var i = 0; i < method.Parameters.Length; i++)
+        {
+            var parameter = method.Parameters[i];
+
+            if (parameter.RefKind != RefKind.None)
+            {
+                Report(Diagnostics.ByRefParameter, method, Label(method), parameter.Name);
+                ok = false;
+                continue;
+            }
+
+            var typeName = parameter.Type.ToDisplayString(_qualified);
+
+            // A trailing token is the bridge's to supply: cancelled with the awaiting
+            // Python future for an async method, None otherwise. Anywhere else it would
+            // leave a gap in the arguments Python passes.
+            var isToken = TypeMapping.IsCancellationToken(parameter.Type);
+            if (isToken && i != method.Parameters.Length - 1)
+            {
+                Report(Diagnostics.UnsupportedParameterType, method, Label(method), parameter.Name, parameter.Type.ToDisplayString());
+                ok = false;
+                continue;
+            }
+
+            var pythonType = isToken ? null : mapping.Parameter(parameter.Type);
+            if (!isToken && pythonType is null)
+            {
+                Report(Diagnostics.UnsupportedParameterType, method, Label(method), parameter.Name, parameter.Type.ToDisplayString());
+                ok = false;
+                continue;
+            }
+
+            var name = Naming.AvoidKeyword(Naming.ToSnakeCase(parameter.Name));
+            while (!used.Add(name))
+            {
+                name += "_";
+            }
+
+            var identifier = Naming.CSharpIdentifier(name);
+            var declaration = typeName + " " + identifier;
+            if (parameter.HasExplicitDefaultValue)
+            {
+                declaration += " = " + DefaultValue(parameter);
+            }
+
+            string? stub = null;
+            if (!isToken)
+            {
+                stub = $"{name}: {pythonType}" + (parameter.HasExplicitDefaultValue ? " = ..." : string.Empty);
+            }
+
+            result.Add(new Parameter(declaration, typeName, identifier, stub));
+        }
+
+        return ok ? result : null;
+    }
+
+    private static string DefaultValue(IParameterSymbol parameter)
+    {
+        var value = parameter.ExplicitDefaultValue;
+
+        var type = parameter.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : parameter.Type;
+
+        var keyword = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+
+        return value switch
+        {
+            null => "default",
+            string s => SymbolDisplay.FormatLiteral(s, quote: true),
+            char c => SymbolDisplay.FormatLiteral(c, quote: true),
+            bool b => b ? "true" : "false",
+            decimal d => d.ToString(CultureInfo.InvariantCulture) + "m",
+            double d => FloatingPoint(d, "double", d.ToString("R", CultureInfo.InvariantCulture) + "d"),
+            float f => FloatingPoint(f, "float", f.ToString("R", CultureInfo.InvariantCulture) + "f"),
+            _ => $"({keyword})({Convert.ToString(value, CultureInfo.InvariantCulture)})",
+        };
+    }
+
+    private static string FloatingPoint(double value, string keyword, string literal)
+    {
+        if (double.IsNaN(value))
+        {
+            return keyword + ".NaN";
+        }
+
+        if (double.IsPositiveInfinity(value))
+        {
+            return keyword + ".PositiveInfinity";
+        }
+
+        if (double.IsNegativeInfinity(value))
+        {
+            return keyword + ".NegativeInfinity";
+        }
+
+        return literal;
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    private string NextWrapper() => $"T{index}_{_wrapperCount++}";
+
+    private static string DelegateType(List<string> parameters, string? returnType)
+    {
+        if (returnType is null)
+        {
+            return parameters.Count == 0
+                ? "global::System.Action"
+                : $"global::System.Action<{string.Join(", ", parameters)}>";
+        }
+
+        var arguments = new List<string>(parameters) { returnType };
+        return $"global::System.Func<{string.Join(", ", arguments)}>";
+    }
+
+    /// <summary>The member's Python name, or null after reporting it invalid or taken.</summary>
+    private string? MemberName(ISymbol member, string derived)
+    {
+        var name = Naming.ExplicitName(member) ?? derived;
+
+        if (!Naming.IsValidIdentifier(name))
+        {
+            Report(Diagnostics.InvalidName, member, name);
+            return null;
+        }
+
+        return Claim(name, member) ? name : null;
+    }
+
+    private bool Claim(string name, ISymbol member)
+    {
+        if (_names.TryGetValue(name, out var existing))
+        {
+            Report(Diagnostics.NameCollision, member, Label(existing), Label(member), name);
+            return false;
+        }
+
+        _names.Add(name, member);
+        return true;
+    }
+
+    private void AppendStubBody(string? doc)
+    {
+        if (doc is null)
+        {
+            _stubBody.Append(" ...\n");
+        }
+        else
+        {
+            _stubBody.Append('\n').Append(Docstring(doc, "        ")).Append("        ...\n");
+        }
+    }
+
+    private static string Docstring(string doc, string indent)
+    {
+        var escaped = doc.Replace("\\", "\\\\").Replace("\"\"\"", "\\\"\\\"\\\"");
+        var lines = escaped.Split('\n');
+
+        var builder = new StringBuilder();
+        builder.Append(indent).Append("\"\"\"").Append(lines[0]);
+        for (var i = 1; i < lines.Length; i++)
+        {
+            builder.Append('\n');
+            if (lines[i].Length > 0)
+            {
+                builder.Append(indent).Append(lines[i]);
+            }
+        }
+
+        if (lines.Length > 1)
+        {
+            builder.Append('\n').Append(indent);
+        }
+
+        builder.Append("\"\"\"\n");
+        return builder.ToString();
+    }
+
+    private static string Label(ISymbol symbol) =>
+        symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+    private void Report(DiagnosticDescriptor descriptor, ISymbol symbol, params object?[] arguments)
+    {
+        _failed = true;
+        diagnostics.Add(Diagnostic.Create(descriptor, symbol.Locations.FirstOrDefault(), arguments));
+    }
+}

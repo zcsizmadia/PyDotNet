@@ -106,9 +106,16 @@ jobs:
           # build.yml uses, rather than written out here. A hardcoded list has to be
           # remembered when a plugin is added — PyDotNet.LangChain is already announced as
           # planned — and forgetting it means the new package silently never ships.
+          #
+          # Only projects that pack: PyDotNet.Embedding and the source generator live in
+          # src/ but ship inside other artifacts (the generator inside PyDotNet's package),
+          # so expecting a package of their own would fail every release.
           TARGET_NUPKGS=$(
             for proj in src/*/; do
-              basename "$proj"
+              packable=$(dotnet msbuild "$proj" -getProperty:IsPackable -nologo | tr -d '\r' | xargs)
+              if [[ "$packable" == "true" ]]; then
+                basename "$proj"
+              fi
             done | sort | tr '\n' ' '
           )
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using PyDotNet.Async;
 using PyDotNet.Exceptions;
+using PyDotNet.Exports;
 using PyDotNet.Marshaling;
 using PyDotNet.Native;
 using PyDotNet.Types;
@@ -188,6 +189,7 @@ public static class PyRuntime
                 PyDecRefQueue.Drain();
                 PyObjectRegistry.ClearAll();
                 AsyncBridge.ReleaseAsyncioCache();
+                PyExportRuntime.ReleaseCache();
             }
             finally
             {
