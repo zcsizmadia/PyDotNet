@@ -4,7 +4,7 @@ The rest of PyDotNet calls Python from .NET. This page covers the other directio
 Python process loading .NET and calling C# classes you have marked for it. It is part of
 reverse hosting ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)), and this
 step is [#175](https://github.com/zcsizmadia/PyDotNet/issues/175). The Python package is
-not on PyPI yet. See [python/README.md](../python/README.md) for running it from the
+not on PyPI yet. See [python/README.md](https://github.com/zcsizmadia/PyDotNet/blob/main/python/README.md) for running it from the
 repository.
 
 ## Marking a class
