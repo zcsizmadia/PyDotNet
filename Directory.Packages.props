@@ -27,7 +27,7 @@
     <!-- The [PyExport] source generator. Deliberately old: a generator only loads in a
          compiler at least as new as the Roslyn it was built against, and 4.8 is the
          .NET 8 SDK's. -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
   </ItemGroup>
   <ItemGroup>
     <!-- Hosting integration. Abstractions only: the package plugs into whatever host the
