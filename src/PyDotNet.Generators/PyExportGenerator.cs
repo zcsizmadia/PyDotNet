@@ -78,9 +78,12 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             mapping.ForeignExports[type] = export.Name ?? Naming.ForeignName(type);
         }
 
-        var candidates = owned
-            .Select(symbol => (Type: symbol, Export: (ForeignExport?)null))
-            .Concat(foreign.Select(f => (f.Type, Export: (ForeignExport?)f.Export)));
+        var candidates = new List<(INamedTypeSymbol Type, ForeignExport? Export)>();
+        candidates.AddRange(owned.Select(symbol => (symbol, (ForeignExport?)null)));
+        foreach (var (type, export) in foreign)
+        {
+            candidates.Add((type, export));
+        }
 
         var classNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
 
@@ -127,18 +130,18 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     /// </summary>
     private static void CheckClassAttribute(INamedTypeSymbol symbol, List<Diagnostic> diagnostics)
     {
-        foreach (var attribute in symbol.GetAttributes())
+        var withArguments = symbol.GetAttributes().Where(attribute =>
+            attribute.AttributeClass?.ToDisplayString() == ExportAttribute &&
+            (attribute.ConstructorArguments.Length > 0 || attribute.NamedArguments.Length > 0));
+
+        foreach (var attribute in withArguments)
         {
-            if (attribute.AttributeClass?.ToDisplayString() == ExportAttribute &&
-                (attribute.ConstructorArguments.Length > 0 || attribute.NamedArguments.Length > 0))
-            {
-                diagnostics.Add(Diagnostic.Create(
-                    Diagnostics.UnsupportedType,
-                    attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault(),
-                    symbol.ToDisplayString(),
-                    "on a class, [PyExport] takes no arguments; use [PyName] and [PyIgnore], and " +
-                    "[assembly: PyExport(typeof(T))] for a class this assembly does not declare"));
-            }
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.UnsupportedType,
+                attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault(),
+                symbol.ToDisplayString(),
+                "on a class, [PyExport] takes no arguments; use [PyName] and [PyIgnore], and " +
+                "[assembly: PyExport(typeof(T))] for a class this assembly does not declare"));
         }
     }
 
