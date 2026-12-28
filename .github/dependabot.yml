@@ -27,6 +27,11 @@ updates:
     ignore:
       - dependency-name: "Microsoft.Extensions.*"
         update-types: ["version-update:semver-major"]
+      # The source generator must reference the oldest Roslyn it supports: the compiler
+      # refuses an analyzer built against a newer Roslyn than itself (CS9057). 4.8.0 is the
+      # compiler in the .NET 8 SDK, so any bump would break users on older SDKs. Raise it
+      # deliberately, together with the minimum supported SDK, never by Dependabot.
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
 
   - package-ecosystem: "github-actions"
     directory: "/"
