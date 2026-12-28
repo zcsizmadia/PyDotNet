@@ -1,6 +1,11 @@
+using System.Text;
+
 using PyDotNet.Exports;
 
 [assembly: PyModule("hosting_testlib")]
+
+// A class this library does not own (Phase 2c).
+[assembly: PyExport(typeof(StringBuilder))]
 
 namespace PyDotNet.Hosting.TestLibrary;
 
@@ -34,6 +39,9 @@ public sealed class Calculator(double start = 0)
     public static double Sum(IReadOnlyList<Calculator> calculators) => calculators.Sum(c => c.Total);
 
     public static string Version() => typeof(Calculator).Assembly.GetName().Version?.ToString() ?? "?";
+
+    /// <summary>A report of the total, as a builder Python can add to.</summary>
+    public StringBuilder Report() => new StringBuilder("total=").Append(Total);
 
     /// <summary>Captures the total, to be restored later.</summary>
     public Snapshot Save() => new(Total, Operations);

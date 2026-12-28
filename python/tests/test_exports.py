@@ -45,7 +45,7 @@ class LoadTests(unittest.TestCase):
 
     def test_load_returns_the_named_module(self):
         self.assertEqual(self.module.__name__, "hosting_testlib")
-        self.assertEqual(self.module.__all__, ["Calculator"])
+        self.assertEqual(self.module.__all__, ["Calculator", "StringBuilder"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -184,6 +184,25 @@ class HandleTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class ForeignTypeTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = pydotnet.load(LIBRARY)
+
+    def test_foreign_class_is_constructible_and_usable(self):
+        builder = self.module.StringBuilder()
+        builder.append("a").append("b")
+        self.assertEqual(str(builder), "ab")
+        self.assertEqual(builder.length, 2)
+
+    def test_foreign_class_arrives_from_dotnet(self):
+        report = self.module.Calculator(4).report()
+        self.assertIsInstance(report, self.module.StringBuilder)
+        self.assertEqual(str(report.append("!")), "total=4!")
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
 
     def test_stub_is_the_generated_one(self):
@@ -193,6 +212,8 @@ class StubTests(unittest.TestCase):
         self.assertIn("def add(self, value: float) -> float:", text)
         self.assertIn("def add_slowly_async(self, value: float, delay_milliseconds: int) -> Awaitable[float]: ...", text)
         self.assertIn("from pydotnet import Handle", text)
+        self.assertIn("class StringBuilder:", text)
+        self.assertIn("def report(self) -> StringBuilder:", text)
         self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):

@@ -8,7 +8,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace PyDotNet.Generators;
 
 /// <summary>
-/// Projects classes marked <c>[PyExport]</c> to Python. Emits, per assembly, a module
+/// Projects classes marked <c>[PyExport]</c>, and those named by
+/// <c>[assembly: PyExport(typeof(T))]</c>, to Python. Emits, per assembly, a module
 /// initializer that registers each class with PyDotNet, the static methods Python calls
 /// through, and the module's <c>.pyi</c> stub.
 /// </summary>
@@ -39,7 +40,13 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     private static void Execute(
         SourceProductionContext output, Compilation compilation, ImmutableArray<INamedTypeSymbol> symbols)
     {
-        if (symbols.IsDefaultOrEmpty)
+        // Read here rather than through ForAttributeWithMetadataName, whose support for
+        // assembly-level attributes varies across the Roslyn versions this must load in.
+        var assemblyExports = compilation.Assembly.GetAttributes()
+            .Where(a => a.AttributeClass?.ToDisplayString() == ExportAttribute)
+            .ToList();
+
+        if (symbols.IsDefaultOrEmpty && assemblyExports.Count == 0)
         {
             return;
         }
@@ -55,15 +62,38 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         var mapping = new TypeMapping(module);
         var emitters = new List<TypeEmitter>();
 
-        var distinct = symbols
+        var owned = symbols.IsDefault ? [] : symbols
             .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-            .OrderBy(s => s.ToDisplayString(), StringComparer.Ordinal);
+            .OrderBy(s => s.ToDisplayString(), StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var symbol in owned)
+        {
+            CheckClassAttribute(symbol, diagnostics);
+        }
+
+        var foreign = ForeignExports(assemblyExports, module, diagnostics);
+        foreach (var (type, export) in foreign)
+        {
+            mapping.ForeignExports[type] = export.Name ?? Naming.ForeignName(type);
+        }
+
+        var candidates = new List<(INamedTypeSymbol Type, ForeignExport? Export)>();
+        foreach (var symbol in owned)
+        {
+            candidates.Add((symbol, null));
+        }
+
+        foreach (var (type, export) in foreign)
+        {
+            candidates.Add((type, export));
+        }
 
         var classNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
 
-        foreach (var symbol in distinct)
+        foreach (var (symbol, export) in candidates)
         {
-            var emitter = new TypeEmitter(symbol, emitters.Count, mapping, diagnostics);
+            var emitter = new TypeEmitter(symbol, emitters.Count, mapping, diagnostics, export);
             if (!emitter.Analyze())
             {
                 continue;
@@ -73,7 +103,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(Diagnostic.Create(
                     Diagnostics.NameCollision,
-                    symbol.Locations.FirstOrDefault(),
+                    export?.Location ?? symbol.Locations.FirstOrDefault(),
                     existing.ToDisplayString(),
                     symbol.ToDisplayString(),
                     emitter.PythonName));
@@ -96,6 +126,109 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
         var stub = BuildStub(compilation.AssemblyName ?? module, emitters, mapping);
         output.AddSource("PyDotNetExports.g.cs", BuildSource(compilation.AssemblyName ?? module, module, stub, emitters));
+    }
+
+    /// <summary>
+    /// On a class, the attribute takes no arguments: the class's own attributes name and
+    /// exclude its members.
+    /// </summary>
+    private static void CheckClassAttribute(INamedTypeSymbol symbol, List<Diagnostic> diagnostics)
+    {
+        var withArguments = symbol.GetAttributes().Where(attribute =>
+            attribute.AttributeClass?.ToDisplayString() == ExportAttribute &&
+            (attribute.ConstructorArguments.Length > 0 || attribute.NamedArguments.Length > 0));
+
+        foreach (var attribute in withArguments)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.UnsupportedType,
+                attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault(),
+                symbol.ToDisplayString(),
+                "on a class, [PyExport] takes no arguments; use [PyName] and [PyIgnore], and " +
+                "[assembly: PyExport(typeof(T))] for a class this assembly does not declare"));
+        }
+    }
+
+    /// <summary>
+    /// The classes named by <c>[assembly: PyExport(typeof(T))]</c>, with what is wrong with
+    /// any that cannot be exported reported at its attribute.
+    /// </summary>
+    private static List<(INamedTypeSymbol Type, ForeignExport Export)> ForeignExports(
+        List<AttributeData> attributes, string module, List<Diagnostic> diagnostics)
+    {
+        var result = new List<(INamedTypeSymbol, ForeignExport)>();
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var attribute in attributes)
+        {
+            var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? Location.None;
+
+            void Reject(string name, string reason) =>
+                diagnostics.Add(Diagnostic.Create(Diagnostics.UnsupportedType, location, name, reason));
+
+            if (attribute.ConstructorArguments.Length != 1)
+            {
+                Reject("[assembly: PyExport]", "name the class to export, as in [assembly: PyExport(typeof(StringBuilder))]");
+                continue;
+            }
+
+            // A missing or misspelled type is the compiler's error to report.
+            if (attribute.ConstructorArguments[0].Value is not ITypeSymbol exported || exported.TypeKind == TypeKind.Error)
+            {
+                continue;
+            }
+
+            if (exported is not INamedTypeSymbol named)
+            {
+                Reject(exported.ToDisplayString(), "only classes can be exported");
+                continue;
+            }
+
+            if (!seen.Add(named))
+            {
+                Reject(named.ToDisplayString(), "it is exported more than once");
+                continue;
+            }
+
+            if (Naming.HasAttribute(named, ExportAttribute))
+            {
+                Reject(named.ToDisplayString(), "it is marked [PyExport] where it is declared");
+                continue;
+            }
+
+            // Exporting a type PyDotNet already converts would replace its conversion
+            // everywhere: every string, list or PyObject would become an instance.
+            var probe = new TypeMapping(module);
+            if (probe.Return(named) is not null || probe.Parameter(named) is not null)
+            {
+                Reject(named.ToDisplayString(), "PyDotNet already converts it to a Python value");
+                continue;
+            }
+
+            string? name = null;
+            var ignore = ImmutableArray<string>.Empty;
+            foreach (var argument in attribute.NamedArguments)
+            {
+                switch (argument.Key)
+                {
+                    case "Name":
+                        name = argument.Value.Value as string;
+                        break;
+
+                    case "Ignore" when !argument.Value.IsNull:
+                        ignore = argument.Value.Values
+                            .Select(v => v.Value as string)
+                            .Where(v => v is not null)
+                            .Select(v => v!)
+                            .ToImmutableArray();
+                        break;
+                }
+            }
+
+            result.Add((named, new ForeignExport(location, name, ignore)));
+        }
+
+        return result;
     }
 
     private static string BuildStub(string assembly, List<TypeEmitter> emitters, TypeMapping mapping)

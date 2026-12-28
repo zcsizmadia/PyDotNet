@@ -15,3 +15,5 @@ PYX007 | PyDotNet.Exports | Error | Generic method
 PYX008 | PyDotNet.Exports | Error | Python name collision
 PYX009 | PyDotNet.Exports | Error | Invalid Python name
 PYX010 | PyDotNet.Exports | Error | Too many parameters
+PYX011 | PyDotNet.Exports | Info | Member of an exported type left out
+PYX012 | PyDotNet.Exports | Info | Overload chosen

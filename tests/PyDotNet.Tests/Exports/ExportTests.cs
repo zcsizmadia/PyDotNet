@@ -44,7 +44,7 @@ public sealed class ExportTests
 
         Run(nameof(Install_IsIdempotent) + "_again", """
             import pydotnet_tests
-            assert sorted(pydotnet_tests.__all__) == ['ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'Locker', 'Vault'], pydotnet_tests.__all__
+            assert sorted(pydotnet_tests.__all__) == ['DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
             """);
     }
 
@@ -408,6 +408,65 @@ public sealed class ExportTests
                     raise AssertionError('expected TypeError')
             alias = Handle[Literal['System.Uri']]
             assert alias.__origin__ is Handle
+            """);
+    }
+
+    [Test]
+    public async Task ForeignTypes_AreUsableFromPython()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ForeignTypes_AreUsableFromPython), """
+            from pydotnet_tests import StringBuilder, QueueOfString, DotNetMath
+            sb = StringBuilder()
+            assert sb.append('a').append('b') is not None
+            assert str(sb) == 'ab', str(sb)
+            assert sb.length == 2
+            sb.length = 1
+            assert str(sb) == 'a'
+
+            q = QueueOfString()
+            q.enqueue('x')
+            q.enqueue('y')
+            assert q.count == 2
+            assert q.dequeue() == 'x'
+            assert q.peek() == 'y'
+
+            # Overloads: the double one, which takes Python ints and floats alike.
+            assert DotNetMath.max(2, 3.5) == 3.5
+            assert DotNetMath.abs(-4) == 4.0
+            """);
+    }
+
+    [Test]
+    public async Task ForeignTypes_ArriveAsTheirClass_AndPassBack()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ForeignTypes_ArriveAsTheirClass_AndPassBack), """
+            from pydotnet_tests import ForeignFactory, QueueOfString, Stream, StringBuilder
+            sb = ForeignFactory.builder('hello')
+            assert type(sb) is StringBuilder, type(sb)
+            assert str(sb.append('!')) == 'hello!'
+
+            # A MemoryStream arrives as the exported Stream, its nearest exported base.
+            stream = ForeignFactory.memory(b'abc')
+            assert type(stream) is Stream, type(stream)
+            assert stream.length == 3
+            assert stream.read_byte() == ord('a')
+
+            q = QueueOfString()
+            q.enqueue('a')
+            q.enqueue('b')
+            assert ForeignFactory.join(q) == 'a,b'
+
+            # Abstract: not constructible from Python.
+            try:
+                Stream()
+            except TypeError:
+                pass
+            else:
+                raise AssertionError('expected TypeError')
             """);
     }
 

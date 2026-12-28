@@ -17,8 +17,15 @@ namespace PyDotNet.Generators;
 /// <c>DelegateBridge</c> binds keyword arguments and fills in defaults from exactly those,
 /// so the Python signature is decided here, at build time.
 /// </para>
+/// <para>
+/// A class exported with <c>[assembly: PyExport(typeof(T))]</c> (<paramref name="foreign"/>)
+/// is not the author's to change. What its projection cannot express is left out and
+/// reported as information rather than failing the build, and of overloads sharing a name
+/// the one Python reaches most naturally is exported (<see cref="ForeignExport.ByPreference"/>).
+/// </para>
 /// </remarks>
-internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping mapping, List<Diagnostic> diagnostics)
+internal sealed class TypeEmitter(
+    INamedTypeSymbol type, int index, TypeMapping mapping, List<Diagnostic> diagnostics, ForeignExport? foreign = null)
 {
     // Func and Action carry at most 16 parameters.
     private const int MaxDelegateParameters = 16;
@@ -52,7 +59,9 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
             return false;
         }
 
-        PythonName = Naming.ExplicitName(type) ?? type.Name;
+        PythonName = foreign is null
+            ? Naming.ExplicitName(type) ?? type.Name
+            : foreign.Name ?? Naming.ForeignName(type);
         if (!Naming.IsValidIdentifier(PythonName))
         {
             Report(Diagnostics.InvalidName, type, PythonName);
@@ -61,10 +70,13 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
         var constructors = new List<IMethodSymbol>();
 
+        // A foreign class's overloads, by Python name, in declaration order.
+        var overloads = new Dictionary<string, List<IMethodSymbol>>(StringComparer.Ordinal);
+        var overloadOrder = new List<string>();
+
         foreach (var member in type.GetMembers())
         {
-            if (member.DeclaredAccessibility != Accessibility.Public ||
-                Naming.HasAttribute(member, PyExportGenerator.IgnoreAttribute))
+            if (!IsCandidate(member))
             {
                 continue;
             }
@@ -73,6 +85,17 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
             {
                 case IMethodSymbol { MethodKind: MethodKind.Constructor, IsStatic: false } constructor:
                     constructors.Add(constructor);
+                    break;
+
+                case IMethodSymbol method when foreign is not null && IsOverloadable(method):
+                    var derived = Naming.AvoidKeyword(Naming.ToSnakeCase(method.Name));
+                    if (!overloads.TryGetValue(derived, out var group))
+                    {
+                        overloads.Add(derived, group = []);
+                        overloadOrder.Add(derived);
+                    }
+
+                    group.Add(method);
                     break;
 
                 case IMethodSymbol method:
@@ -91,6 +114,11 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
                     Report(Diagnostics.UnsupportedMember, member, Label(member), "events are not supported");
                     break;
             }
+        }
+
+        foreach (var name in overloadOrder)
+        {
+            AddOverloads(overloads[name]);
         }
 
         AddConstructor(constructors);
@@ -130,8 +158,137 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         return !_failed;
     }
 
+    /// <summary>Whether a member is considered for projection at all.</summary>
+    private bool IsCandidate(ISymbol member)
+    {
+        if (member.DeclaredAccessibility != Accessibility.Public)
+        {
+            return false;
+        }
+
+        if (foreign is null)
+        {
+            return !Naming.HasAttribute(member, PyExportGenerator.IgnoreAttribute);
+        }
+
+        if (foreign.Ignores(member))
+        {
+            return false;
+        }
+
+        // Compiler-generated members of a referenced record, such as <Clone>$, have no
+        // name C# can write. Accessors are reached through their property.
+        if (member is not IMethodSymbol { MethodKind: MethodKind.Constructor } && !member.CanBeReferencedByName)
+        {
+            return false;
+        }
+
+        // What the library itself hides or withdraws is not part of the surface to export.
+        return !member.GetAttributes().Any(a =>
+            a.AttributeClass?.ToDisplayString() switch
+            {
+                "System.ObsoleteAttribute" => true,
+                "System.Diagnostics.CodeAnalysis.ExperimentalAttribute" => true,
+                "System.ComponentModel.EditorBrowsableAttribute" =>
+                    a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is 1,
+                _ => false,
+            });
+    }
+
+    /// <summary>
+    /// Whether a foreign class's method competes with others of its Python name. Members
+    /// with a fixed Python form (<c>__str__</c>, equality) and those that are not ordinary
+    /// methods go straight to <see cref="AddMethod"/>.
+    /// </summary>
+    private static bool IsOverloadable(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.Ordinary &&
+        !method.IsImplicitlyDeclared &&
+        !(method.IsOverride && method.Name == "ToString" && method.Parameters.Length == 0) &&
+        !IsEqualityOverride(method);
+
+    /// <summary>
+    /// Exports the first of a foreign class's overloads, in order of preference, that the
+    /// projection can express, and reports the choice.
+    /// </summary>
+    private void AddOverloads(List<IMethodSymbol> group)
+    {
+        if (group.Count == 1)
+        {
+            AddMethod(group[0]);
+            return;
+        }
+
+        Choose(group, AddMethod, $"'{type.Name}.{group[0].Name}'");
+    }
+
+    /// <summary>
+    /// Tries each candidate in order of preference, undoing a failed attempt, and keeps
+    /// the first that projects. Reports the choice, or, if none projects, why each failed.
+    /// </summary>
+    private void Choose(List<IMethodSymbol> candidates, Action<IMethodSymbol> add, string what)
+    {
+        var failures = new List<Diagnostic>();
+
+        foreach (var candidate in ForeignExport.ByPreference(candidates))
+        {
+            var state = Save();
+            add(candidate);
+            if (Added(state))
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    Diagnostics.OverloadChosen,
+                    foreign!.Location,
+                    what,
+                    ForeignExport.Signature(candidate),
+                    candidates.Count - 1));
+                return;
+            }
+
+            failures.AddRange(Restore(state));
+        }
+
+        diagnostics.AddRange(failures);
+    }
+
+    private (int Members, string StubBody, int Wrappers, int WrapperCount, string Constructor,
+        string[] Names, string[] Imports, int Diagnostics) Save() =>
+        (_members.Length, _stubBody.ToString(), _wrappers.Length, _wrapperCount, _constructor,
+         _names.Keys.ToArray(), mapping.Imports.ToArray(), diagnostics.Count);
+
+    private bool Added((int Members, string StubBody, int Wrappers, int WrapperCount, string Constructor,
+        string[] Names, string[] Imports, int Diagnostics) state) =>
+        _members.Length > state.Members || _constructor != state.Constructor;
+
+    /// <summary>Undoes an attempt, and returns what it reported.</summary>
+    private List<Diagnostic> Restore((int Members, string StubBody, int Wrappers, int WrapperCount, string Constructor,
+        string[] Names, string[] Imports, int Diagnostics) state)
+    {
+        _members.Length = state.Members;
+        _stubBody.Clear().Append(state.StubBody);
+        _wrappers.Length = state.Wrappers;
+        _wrapperCount = state.WrapperCount;
+        _constructor = state.Constructor;
+
+        foreach (var name in _names.Keys.Except(state.Names, StringComparer.Ordinal).ToList())
+        {
+            _names.Remove(name);
+        }
+
+        mapping.Imports.Clear();
+        mapping.Imports.UnionWith(state.Imports);
+
+        var reported = diagnostics.GetRange(state.Diagnostics, diagnostics.Count - state.Diagnostics);
+        diagnostics.RemoveRange(state.Diagnostics, reported.Count);
+        return reported;
+    }
+
     private bool CheckType()
     {
+        if (foreign is not null)
+        {
+            return CheckForeignType();
+        }
+
         string? reason = null;
 
         if (type.TypeKind != TypeKind.Class)
@@ -161,6 +318,60 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         }
 
         Report(Diagnostics.UnsupportedType, type, type.ToDisplayString(), reason);
+        return false;
+    }
+
+    /// <summary>
+    /// A foreign class may be abstract, exported without a constructor so that instances
+    /// .NET returns become Python objects; static; nested; or a closed generic.
+    /// </summary>
+    private bool CheckForeignType()
+    {
+        string? reason = null;
+
+        if (type.TypeKind != TypeKind.Class)
+        {
+            reason = "only classes can be exported";
+        }
+        else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
+        {
+            reason = "an open generic class cannot be exported; name a construction, such as typeof(Queue<string>)";
+        }
+        else
+        {
+            for (var current = type; current is not null; current = current.ContainingType)
+            {
+                if (current.DeclaredAccessibility != Accessibility.Public)
+                {
+                    reason = "the class must be public";
+                    break;
+                }
+            }
+        }
+
+        if (reason is null)
+        {
+            return true;
+        }
+
+        Report(Diagnostics.UnsupportedType, type, type.ToDisplayString(), reason);
+        return false;
+    }
+
+    private static bool ContainsTypeParameter(INamedTypeSymbol named)
+    {
+        for (var current = named; current is not null; current = current.ContainingType)
+        {
+            foreach (var argument in current.TypeArguments)
+            {
+                if (argument is ITypeParameterSymbol ||
+                    (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested)))
+                {
+                    return true;
+                }
+            }
+        }
+
         return false;
     }
 
@@ -495,19 +706,32 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
     private void AddConstructor(List<IMethodSymbol> constructors)
     {
-        if (type.IsStatic || constructors.Count == 0)
+        // Only a foreign class can be abstract here: exported for the instances .NET
+        // returns, never constructed from Python.
+        if (type.IsStatic || type.IsAbstract || constructors.Count == 0)
         {
             return;
         }
 
         if (constructors.Count > 1)
         {
-            Report(Diagnostics.MultipleConstructors, type, type.ToDisplayString());
+            if (foreign is null)
+            {
+                Report(Diagnostics.MultipleConstructors, type, type.ToDisplayString());
+            }
+            else
+            {
+                Choose(constructors, AddConstructor, $"The constructor of '{type.Name}'");
+            }
+
             return;
         }
 
-        var constructor = constructors[0];
+        AddConstructor(constructors[0]);
+    }
 
+    private void AddConstructor(IMethodSymbol constructor)
+    {
         if (HasRequiredMembers() && !Naming.HasAttribute(constructor, "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
         {
             Report(
@@ -810,7 +1034,31 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
     private void Report(DiagnosticDescriptor descriptor, ISymbol symbol, params object?[] arguments)
     {
-        _failed = true;
-        diagnostics.Add(Diagnostic.Create(descriptor, symbol.Locations.FirstOrDefault(), arguments));
+        if (foreign is null)
+        {
+            _failed = true;
+            diagnostics.Add(Diagnostic.Create(descriptor, symbol.Locations.FirstOrDefault(), arguments));
+            return;
+        }
+
+        // About the class itself: still an error, at the attribute that exports it.
+        if (SymbolEqualityComparer.Default.Equals(symbol, type))
+        {
+            _failed = true;
+            diagnostics.Add(Diagnostic.Create(descriptor, foreign.Location, arguments));
+            return;
+        }
+
+        // About a member the author cannot change: left out, and said so.
+        var reason = string.Format(
+            CultureInfo.InvariantCulture,
+            descriptor.MessageFormat.ToString(CultureInfo.InvariantCulture),
+            arguments);
+        if (reason.EndsWith(Diagnostics.Resolve, StringComparison.Ordinal))
+        {
+            reason = reason.Substring(0, reason.Length - Diagnostics.Resolve.Length);
+        }
+
+        diagnostics.Add(Diagnostic.Create(Diagnostics.MemberSkipped, foreign.Location, Label(symbol), reason.TrimEnd('.')));
     }
 }

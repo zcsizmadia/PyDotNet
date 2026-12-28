@@ -10,7 +10,7 @@ internal static class Diagnostics
 {
     private const string Category = "PyDotNet.Exports";
 
-    private const string Resolve = " Exclude it with [PyIgnore], or change it.";
+    internal const string Resolve = " Exclude it with [PyIgnore], or change it.";
 
     internal static readonly DiagnosticDescriptor UnsupportedType = new(
         "PYX001",
@@ -90,5 +90,26 @@ internal static class Diagnostics
         "'{0}' has more parameters than a delegate can carry (16, counting the instance)." + Resolve,
         Category,
         DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    // A class exported with [assembly: PyExport(typeof(T))] is not the author's to change,
+    // so what the projection cannot express is left out and reported as information. As a
+    // warning it would fail every build that treats warnings as errors, over members the
+    // author cannot fix; the stub records exactly what was exported.
+
+    internal static readonly DiagnosticDescriptor MemberSkipped = new(
+        "PYX011",
+        "Member of an exported type left out",
+        "'{0}' is not exported to Python: {1}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor OverloadChosen = new(
+        "PYX012",
+        "Overload chosen",
+        "{0} is exported as '{1}', and its {2} other overload(s) are not, since Python has no overloading. Choose another with Ignore.",
+        Category,
+        DiagnosticSeverity.Info,
         isEnabledByDefault: true);
 }

@@ -1,5 +1,13 @@
+using System.Text;
+
 using PyDotNet.Exports;
 using PyDotNet.Types;
+
+// Classes this assembly does not own, exported from it (Phase 2c).
+[assembly: PyExport(typeof(StringBuilder))]
+[assembly: PyExport(typeof(Queue<string>))]
+[assembly: PyExport(typeof(System.IO.Stream))]
+[assembly: PyExport(typeof(Math), Name = "DotNetMath")]
 
 namespace PyDotNet.Tests.Exports;
 
@@ -134,4 +142,15 @@ public static class Vault
 public sealed class Locker
 {
     public Secret? Contents { get; set; }
+}
+
+/// <summary>Hands out the foreign classes above, to check they arrive as Python classes.</summary>
+[PyExport]
+public static class ForeignFactory
+{
+    public static StringBuilder Builder(string text) => new(text);
+
+    public static System.IO.Stream Memory(byte[] data) => new System.IO.MemoryStream(data);
+
+    public static string Join(Queue<string> queue) => string.Join(",", queue);
 }
