@@ -67,7 +67,41 @@ jobs:
             fi
           done
 
+      # Analysed but not uploaded yet: the results are filtered first (next step).
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
         with:
+          category: "/language:csharp"
+          upload: never
+          output: sarif-results
+
+      # Drop findings located in build output. Source generators from other packages emit
+      # code there (Microsoft.Extensions.Configuration.Binder's BindingExtensions.g.cs, for
+      # one), which this repository can neither change nor fix, and which is regenerated
+      # with every package update, so dismissing its alerts only brings new ones. The
+      # config file's paths-ignore cannot do this: it applies to compiled languages only
+      # when analysing without building. Every rule still runs on our own sources.
+      - name: Drop findings in generated build output
+        shell: python
+        run: |
+          import json, pathlib
+
+          for path in pathlib.Path("sarif-results").glob("*.sarif"):
+              sarif = json.loads(path.read_text(encoding="utf-8"))
+              for run in sarif.get("runs", []):
+                  kept = []
+                  for result in run.get("results", []):
+                      locations = result.get("locations") or [{}]
+                      uri = locations[0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", "")
+                      if "/obj/" in "/" + uri:
+                          print(f"dropped {result.get('ruleId')} in {uri}")
+                      else:
+                          kept.append(result)
+                  run["results"] = kept
+              path.write_text(json.dumps(sarif), encoding="utf-8")
+
+      - name: Upload CodeQL results
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: sarif-results
           category: "/language:csharp"
