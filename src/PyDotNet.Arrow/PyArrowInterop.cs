@@ -78,15 +78,21 @@ public static unsafe class PyArrowInterop
             throw Error(argument, "an Arrow record batch", "got a stream with no record batches");
         }
 
-        var second = Next(stream);
-        if (second is not null)
+        try
         {
-            second.Dispose();
+            using var second = Next(stream);
+            if (second is not null)
+            {
+                throw Error(
+                    argument,
+                    "an Arrow record batch",
+                    "got a stream of more than one; declare the parameter IArrowArrayStream to read them all");
+            }
+        }
+        catch
+        {
             first.Dispose();
-            throw Error(
-                argument,
-                "an Arrow record batch",
-                "got a stream of more than one; declare the parameter IArrowArrayStream to read them all");
+            throw;
         }
 
         return first;
@@ -202,12 +208,9 @@ public static unsafe class PyArrowInterop
             return;
         }
 
-        foreach (var argument in _lent)
+        foreach (var argument in _lent.Where(a => ReferenceEquals(a.Value, value)))
         {
-            if (ReferenceEquals(argument.Value, value))
-            {
-                argument.HandOver();
-            }
+            argument.HandOver();
         }
     }
 
