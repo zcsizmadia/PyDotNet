@@ -404,8 +404,8 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
-    [Arguments("public void M(Span<int> s) { }", "PYX004")]
-    [Arguments("public void M(ReadOnlySpan<byte> s) { }", "PYX004")]
+    [Arguments("public void M(Span<char> s) { }", "PYX004")]
+    [Arguments("public void M(ReadOnlySpan<decimal> s) { }", "PYX004")]
     [Arguments("public void M(List<Opaque> items) { }", "PYX004")]
     [Arguments("public void M(Opaque[] items) { }", "PYX004")]
     [Arguments("public void M((Opaque, int) pair) { }", "PYX004")]
@@ -574,6 +574,46 @@ public sealed class PyExportGeneratorTests
         // Fewest parameters, then string, double, long, int, bool, anything else.
         await Assert.That(string.Join(" ", order))
             .IsEqualTo("M() M(string) M(double) M(long) M(int) M(bool) M(object) M(string,int)");
+    }
+
+    [Test]
+    public async Task SpanParameters_BorrowThePythonBuffer()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Stats
+            {
+                public Stats(ReadOnlySpan<byte> seed) { }
+
+                public static double Sum(ReadOnlySpan<double> values) => 0;
+
+                public void Scale(Span<float> values, float factor) { }
+
+                public static long Mixed(ReadOnlySpan<sbyte> a, ReadOnlySpan<short> b, ReadOnlySpan<ushort> c,
+                    ReadOnlySpan<int> d, ReadOnlySpan<uint> e, ReadOnlySpan<long> f, Span<ulong> g, Span<byte> h) => 0;
+
+                public Task<int> CountAsync(ReadOnlySpan<int> values) => Task.FromResult(values.Length);
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("from collections.abc import Buffer");
+        await Assert.That(stub).Contains("def __init__(self, seed: Buffer) -> None: ...");
+        await Assert.That(stub).Contains("def sum(values: Buffer) -> float: ...");
+        await Assert.That(stub).Contains("def scale(self, values: Buffer, factor: float) -> None: ...");
+        await Assert.That(stub).Contains("def count_async(self, values: Buffer) -> Awaitable[int]: ...");
+
+        var source = result.Source!;
+        await Assert.That(source).Contains(
+            "using var __buffer_values = global::PyDotNet.Exports.PySpanArgument" +
+            ".Acquire<double>(values, false, \"Stats.sum() argument 'values'\");");
+        await Assert.That(source).Contains("PySpanArgument.Acquire<float>(values, true, \"Stats.scale() argument 'values'\");");
+        await Assert.That(source).Contains("__buffer_values.Span, factor");
     }
 
     [Test]

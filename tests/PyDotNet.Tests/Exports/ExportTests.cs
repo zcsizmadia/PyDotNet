@@ -44,7 +44,7 @@ public sealed class ExportTests
 
         Run(nameof(Install_IsIdempotent) + "_again", """
             import pydotnet_tests
-            assert sorted(pydotnet_tests.__all__) == ['DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
+            assert sorted(pydotnet_tests.__all__) == ['Buffers', 'DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
             """);
     }
 
@@ -467,6 +467,95 @@ public sealed class ExportTests
                 pass
             else:
                 raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task SpanParameters_BorrowTheBuffer_WithoutCopying()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(SpanParameters_BorrowTheBuffer_WithoutCopying), """
+            import array
+            from pydotnet_tests import Buffers
+            assert Buffers.sum(array.array('d', [1.5, 2.5])) == 4.0
+            assert Buffers.sum_int64(array.array('q', [1, 2, 3])) == 6
+            assert Buffers.length(b'abc') == 3
+            assert Buffers.length(bytearray(5)) == 5
+            assert Buffers.length(memoryview(b'xy')) == 2
+            assert Buffers.sum(array.array('d')) == 0.0
+
+            # Writes land in Python's own memory: nothing was copied.
+            floats = array.array('f', [1, 2, 3])
+            Buffers.scale(floats, 2.0)
+            assert list(floats) == [2.0, 4.0, 6.0], list(floats)
+
+            ints = array.array('i', [0, 0, 0])
+            Buffers.fill(ints, 7)
+            assert list(ints) == [7, 7, 7]
+            Buffers.fill(memoryview(ints)[1:], 9)
+            assert list(ints) == [7, 9, 9], list(ints)
+            """);
+    }
+
+    [Test]
+    public async Task SpanParameters_RefuseWhatTheyCannotBorrow()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(SpanParameters_RefuseWhatTheyCannotBorrow), """
+            import array
+            from pydotnet_tests import Buffers
+
+            def refused(call, *fragments):
+                try:
+                    call()
+                except TypeError as e:
+                    message = str(e)
+                    for fragment in fragments:
+                        assert fragment in message, message
+                else:
+                    raise AssertionError('expected TypeError')
+
+            # Element type: a float32 buffer is not float64, nor int64 float64.
+            refused(lambda: Buffers.sum(array.array('f', [1.0])), "Buffers.sum() argument 'values'", "format 'f'")
+            refused(lambda: Buffers.sum(array.array('q', [1])), "format 'q'")
+            refused(lambda: Buffers.fill(array.array('I', [1]), 0), "format 'I'")
+
+            # Span<T> writes, so a read-only buffer is refused.
+            refused(lambda: Buffers.fill(memoryview(array.array('i', [1])).toreadonly(), 0), 'read-only')
+            refused(lambda: Buffers.scale(bytes(4), 1.0), 'read-only')
+
+            # A strided view has gaps a span cannot skip.
+            refused(lambda: Buffers.sum(memoryview(array.array('d', [1, 2, 3, 4]))[::2]), 'not contiguous')
+
+            refused(lambda: Buffers.sum(None), 'got None')
+            refused(lambda: Buffers.sum(42), "Python 'int'", 'buffer protocol')
+            """);
+    }
+
+    [Test]
+    public async Task SpanParameters_AcceptNumPyArrays()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(SpanParameters_AcceptNumPyArrays), """
+            try:
+                import numpy as np
+            except ImportError:
+                np = None
+            if np is not None:
+                from pydotnet_tests import Buffers
+                assert Buffers.sum(np.arange(5, dtype=np.float64)) == 10.0
+                a = np.ones(4, dtype=np.float32)
+                Buffers.scale(a, 3.0)
+                assert a.tolist() == [3.0, 3.0, 3.0, 3.0]
+                try:
+                    Buffers.sum(np.arange(6, dtype=np.float64).reshape(2, 3).T)
+                except TypeError:
+                    pass
+                else:
+                    raise AssertionError('expected TypeError for a transposed array')
             """);
     }
 

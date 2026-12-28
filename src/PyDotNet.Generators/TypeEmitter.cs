@@ -480,8 +480,8 @@ internal sealed class TypeEmitter(
 
         _wrappers
             .Append("\n        private static ").Append(returnType).Append(' ').Append(wrapper)
-            .Append('(').Append(string.Join(", ", signature)).Append(") =>\n")
-            .Append("            ").Append(body).Append(";\n");
+            .Append('(').Append(string.Join(", ", signature)).Append(')');
+        AppendWrapperBody(parameters, body, returnType == "void");
 
         var factory = method.IsStatic ? "StaticMethod" : "Method";
         var doc = DocComments.Summary(method);
@@ -751,9 +751,11 @@ internal sealed class TypeEmitter(
         var wrapper = NextWrapper();
         _wrappers
             .Append("\n        private static ").Append(TypeName).Append(' ').Append(wrapper)
-            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Declaration))).Append(") =>\n")
-            .Append("            new ").Append(TypeName)
-            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Argument))).Append(");\n");
+            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Declaration))).Append(')');
+        AppendWrapperBody(
+            parameters,
+            $"new {TypeName}({string.Join(", ", parameters.Select(p => p.Argument))})",
+            returnsVoid: false);
 
         _constructor = $"new {DelegateType(parameters.Select(p => p.TypeName).ToList(), TypeName)}({wrapper})";
 
@@ -795,8 +797,11 @@ internal sealed class TypeEmitter(
 
     // ── Parameters ─────────────────────────────────────────────────────────
 
-    private sealed class Parameter(string declaration, string typeName, string argument, string? stub)
+    private sealed class Parameter(string declaration, string typeName, string argument, string? stub, string? setup = null)
     {
+        /// <summary>A statement the wrapper runs before the call, such as acquiring a buffer.</summary>
+        internal string? Setup { get; } = setup;
+
         /// <summary>The wrapper's parameter declaration.</summary>
         internal string Declaration { get; } = declaration;
 
@@ -853,7 +858,10 @@ internal sealed class TypeEmitter(
                 continue;
             }
 
-            var pythonType = isToken ? null : mapping.Parameter(parameter.Type);
+            // A span is lent the Python buffer itself, for the length of the call.
+            var span = isToken ? null : TypeMapping.SpanParameter(parameter.Type);
+
+            var pythonType = isToken ? null : span is null ? mapping.Parameter(parameter.Type) : mapping.SpanStub();
 
             // An argument PyDotNet cannot convert arrives as an opaque handle, if one can
             // hold its type: the wrapper takes it as object and checks the type itself.
@@ -874,7 +882,8 @@ internal sealed class TypeEmitter(
             }
 
             var identifier = Naming.CSharpIdentifier(name);
-            var declaration = (isHandle ? "object?" : typeName) + " " + identifier;
+            var wrapperType = isHandle ? "object?" : span is not null ? "global::PyDotNet.Types.PyObject?" : typeName;
+            var declaration = wrapperType + " " + identifier;
             if (parameter.HasExplicitDefaultValue)
             {
                 // A handle's type has no constant default other than null.
@@ -887,13 +896,23 @@ internal sealed class TypeEmitter(
                   $"{(AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue ? "true" : "false")})"
                 : identifier;
 
+            string? setup = null;
+            if (span is { } lent)
+            {
+                var buffer = "__buffer_" + name;
+                setup = $"using var {buffer} = global::PyDotNet.Exports.PySpanArgument" +
+                        $".Acquire<{lent.Element.ToDisplayString(_qualified)}>({identifier}, {(lent.Writable ? "true" : "false")}, " +
+                        $"{PyExportGenerator.Literal($"{owner} argument '{name}'")});";
+                argument = buffer + (lent.Writable ? ".Span" : ".ReadOnlySpan");
+            }
+
             string? stub = null;
             if (!isToken)
             {
                 stub = $"{name}: {pythonType}" + (parameter.HasExplicitDefaultValue ? " = ..." : string.Empty);
             }
 
-            result.Add(new Parameter(declaration, isHandle ? "object?" : typeName, argument, stub));
+            result.Add(new Parameter(declaration, wrapperType, argument, stub, setup));
         }
 
         return ok ? result : null;
@@ -905,6 +924,28 @@ internal sealed class TypeEmitter(
     /// </summary>
     private static bool AcceptsNull(ITypeSymbol type) =>
         type.IsReferenceType && type.NullableAnnotation != NullableAnnotation.NotAnnotated;
+
+    /// <summary>
+    /// A wrapper's body: an expression, or, where a parameter needs setting up (a buffer
+    /// to acquire and release around the call), a block.
+    /// </summary>
+    private void AppendWrapperBody(List<Parameter> parameters, string expression, bool returnsVoid)
+    {
+        var setups = parameters.Where(p => p.Setup is not null).Select(p => p.Setup!).ToList();
+        if (setups.Count == 0)
+        {
+            _wrappers.Append(" =>\n            ").Append(expression).Append(";\n");
+            return;
+        }
+
+        _wrappers.Append("\n        {\n");
+        foreach (var setup in setups)
+        {
+            _wrappers.Append("            ").Append(setup).Append('\n');
+        }
+
+        _wrappers.Append("            ").Append(returnsVoid ? string.Empty : "return ").Append(expression).Append(";\n        }\n");
+    }
 
     private static string DefaultValue(IParameterSymbol parameter)
     {

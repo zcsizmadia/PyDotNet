@@ -154,3 +154,42 @@ public static class ForeignFactory
 
     public static string Join(Queue<string> queue) => string.Join(",", queue);
 }
+
+/// <summary>Takes Python buffers as spans, without copying (Phase 3a).</summary>
+[PyExport]
+public static class Buffers
+{
+    public static double Sum(ReadOnlySpan<double> values)
+    {
+        var total = 0.0;
+        foreach (var value in values)
+        {
+            total += value;
+        }
+
+        return total;
+    }
+
+    public static long SumInt64(ReadOnlySpan<long> values)
+    {
+        var total = 0L;
+        foreach (var value in values)
+        {
+            total += value;
+        }
+
+        return total;
+    }
+
+    public static void Scale(Span<float> values, float factor)
+    {
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] *= factor;
+        }
+    }
+
+    public static void Fill(Span<int> values, int value) => values.Fill(value);
+
+    public static int Length(ReadOnlySpan<byte> data) => data.Length;
+}
