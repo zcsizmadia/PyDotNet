@@ -203,6 +203,24 @@ class ForeignTypeTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class SpanTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.Calculator = pydotnet.load(LIBRARY).Calculator
+
+    def test_buffer_is_read_as_a_span(self):
+        import array
+        self.assertEqual(self.Calculator(1).add_all(array.array("d", [2.0, 3.0])), 6.0)
+
+    def test_wrong_element_type_is_a_type_error(self):
+        import array
+        with self.assertRaises(TypeError) as caught:
+            self.Calculator().add_all(array.array("i", [1]))
+        self.assertIn("argument 'values'", str(caught.exception))
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
 
     def test_stub_is_the_generated_one(self):
@@ -214,6 +232,7 @@ class StubTests(unittest.TestCase):
         self.assertIn("from pydotnet import Handle", text)
         self.assertIn("class StringBuilder:", text)
         self.assertIn("def report(self) -> StringBuilder:", text)
+        self.assertIn("def add_all(self, values: Buffer) -> float:", text)
         self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):

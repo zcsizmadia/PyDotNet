@@ -18,6 +18,15 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Span parameters over Python buffers (preview).** An exported method's
+  `ReadOnlySpan<T>` or `Span<T>` parameter reads or writes a NumPy array, `bytes`,
+  `bytearray`, `array.array` or `memoryview` in place, without copying.
+  - `T` is a primitive number.
+  - A buffer of the wrong element type, a non-contiguous one, or a read-only one for
+    `Span<T>` raises `TypeError` naming the argument.
+
+  See [Exporting C# classes to Python](docs/exports.md#buffers-as-spans).
+  ([#188](https://github.com/zcsizmadia/PyDotNet/issues/188))
 - **Exporting classes you do not own (preview).** `[assembly: PyExport(typeof(T))]`
   exports a BCL or third-party class, such as `StringBuilder`, `Queue<string>` or
   `Stream`, with no hand-written wrapper.

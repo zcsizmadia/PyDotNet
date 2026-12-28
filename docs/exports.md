@@ -248,6 +248,44 @@ of different types apart:
 def save(self) -> Handle[Literal['Calc.Snapshot']]: ...
 ```
 
+## Buffers as spans
+
+A `ReadOnlySpan<T>` or `Span<T>` parameter takes any Python object with a buffer (a NumPy
+array, `bytes`, `bytearray`, `array.array`, `memoryview`) and reads or writes its memory in
+place, without copying:
+
+```csharp
+[PyExport]
+public static class Stats
+{
+    public static double Sum(ReadOnlySpan<double> values) { ... }
+    public static void Scale(Span<float> values, float factor) { ... }
+}
+```
+
+```python
+Stats.sum(np.arange(1_000_000, dtype=np.float64))    # no copy
+a = np.ones(4, dtype=np.float32)
+Stats.scale(a, 2.0)                                  # a is now [2, 2, 2, 2]
+```
+
+- **Element types:** `T` is `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`,
+  `ulong`, `float` or `double`.
+- **Lifetime:** the span is valid only for the call. The buffer is released when the
+  method returns, which is all a span parameter can be used for anyway.
+- **Element check:** the buffer's elements must be the same kind of number (signed,
+  unsigned or floating point) and the same size as `T`. A `float32` array is not read as
+  `double`.
+- **Contiguity:** the buffer must be contiguous. A strided view such as `a[::2]`, or a
+  transposed array, is refused. Pass `np.ascontiguousarray(a)`.
+- **Writable:** `Span<T>` writes, so a read-only buffer, such as `bytes`, is refused.
+- **Errors:** each of these raises `TypeError` naming the argument, as does `None` or an
+  object without a buffer.
+- **Stub:** the parameter is typed `collections.abc.Buffer`.
+
+Returning .NET memory to Python without copying is not supported yet (Phase 3b). A
+`ReadOnlyMemory<byte>` result arrives as `bytes`, and a `byte[]` parameter is copied.
+
 ## Type stubs
 
 The generator also writes a `.pyi` stub of the module and embeds it in the assembly.

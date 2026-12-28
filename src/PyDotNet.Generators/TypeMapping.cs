@@ -65,6 +65,51 @@ internal sealed class TypeMapping(string currentModule)
     }
 
     /// <summary>
+    /// For a <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> parameter over a Python
+    /// buffer, its element type and whether the method may write to it; otherwise
+    /// <see langword="null"/>. <c>T</c> must be a primitive number a buffer format names.
+    /// </summary>
+    internal static (ITypeSymbol Element, bool Writable)? SpanParameter(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named)
+        {
+            return null;
+        }
+
+        bool writable;
+        switch (named.ConstructedFrom.ToDisplayString())
+        {
+            case "System.Span<T>":
+                writable = true;
+                break;
+
+            case "System.ReadOnlySpan<T>":
+                writable = false;
+                break;
+
+            default:
+                return null;
+        }
+
+        var element = named.TypeArguments[0];
+        var numeric = element.SpecialType is
+            SpecialType.System_Byte or SpecialType.System_SByte or
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or
+            SpecialType.System_Single or SpecialType.System_Double;
+
+        return numeric ? (element, writable) : null;
+    }
+
+    /// <summary>The stub spelling of a span parameter: any object with a buffer (PEP 688).</summary>
+    internal string SpanStub()
+    {
+        Imports.Add("from collections.abc import Buffer");
+        return "Buffer";
+    }
+
+    /// <summary>
     /// The stub spelling of a method's return type when it crosses as a handle: the type
     /// itself, or the result of a <c>Task&lt;T&gt;</c> or <c>ValueTask&lt;T&gt;</c>. Null if
     /// a handle cannot hold it either.

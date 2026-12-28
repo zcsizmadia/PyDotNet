@@ -40,6 +40,17 @@ public sealed class Calculator(double start = 0)
 
     public static string Version() => typeof(Calculator).Assembly.GetName().Version?.ToString() ?? "?";
 
+    /// <summary>Adds every value in a buffer, read in place.</summary>
+    public double AddAll(ReadOnlySpan<double> values)
+    {
+        foreach (var value in values)
+        {
+            Add(value);
+        }
+
+        return Total;
+    }
+
     /// <summary>A report of the total, as a builder Python can add to.</summary>
     public StringBuilder Report() => new StringBuilder("total=").Append(Total);
 
