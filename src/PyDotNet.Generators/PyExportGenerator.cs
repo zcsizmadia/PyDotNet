@@ -79,7 +79,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         }
 
         var candidates = new List<(INamedTypeSymbol Type, ForeignExport? Export)>();
-        candidates.AddRange(owned.Select(symbol => (symbol, (ForeignExport?)null)));
+        foreach (var symbol in owned)
+        {
+            candidates.Add((symbol, null));
+        }
+
         foreach (var (type, export) in foreign)
         {
             candidates.Add((type, export));
