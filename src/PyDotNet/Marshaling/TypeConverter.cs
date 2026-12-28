@@ -64,6 +64,7 @@ internal static class TypeConverter
             Complex c => NativeMethods.PyComplex_FromDoubles(c.Real, c.Imaginary),
             PyObject py => BorrowedToPython(py),
             PyHandle handle => PyExportRuntime.ToHandle(handle.Value),
+            PyMemoryResult memory => PyExportRuntime.ToMemoryView(memory),
 
             // Before the collection cases: a delegate is not a sequence, but MulticastDelegate
             // would otherwise fall through to the failure below.

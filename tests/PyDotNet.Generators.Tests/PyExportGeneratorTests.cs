@@ -210,6 +210,7 @@ public sealed class PyExportGeneratorTests
     [Arguments("public void M(CancellationToken t, int x) { }", "PYX004")]
     [Arguments("public IntPtr M() => default;", "PYX005")]
     [Arguments("public Task<IntPtr> M() => default!;", "PYX005")]
+    [Arguments("public ReadOnlyMemory<decimal> M() => default;", "PYX005")]
     [Arguments("public void M(ref int x) { }", "PYX006")]
     [Arguments("public void M(out int x) { x = 0; }", "PYX006")]
     [Arguments("public void M(in int x) { }", "PYX006")]
@@ -614,6 +615,51 @@ public sealed class PyExportGeneratorTests
             ".Acquire<double>(values, false, \"Stats.sum() argument 'values'\");");
         await Assert.That(source).Contains("PySpanArgument.Acquire<float>(values, true, \"Stats.scale() argument 'values'\");");
         await Assert.That(source).Contains("__buffer_values.Span, factor");
+    }
+
+    [Test]
+    public async Task MemoryResults_AreLentAsMemoryviews()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Samples
+            {
+                public ReadOnlyMemory<double> Values { get; } = new double[3];
+
+                public static Memory<float> Scratch() => new float[2];
+
+                public static ReadOnlyMemory<byte> Bytes() => default;
+
+                public static ReadOnlyMemory<sbyte> A() => default;
+                public static ReadOnlyMemory<short> B() => default;
+                public static ReadOnlyMemory<ushort> C() => default;
+                public static Memory<int> D() => default;
+                public static Memory<uint> E() => default;
+                public static Memory<long> F() => default;
+                public static Memory<ulong> G() => default;
+
+                public Task<ReadOnlyMemory<int>> LoadAsync() => Task.FromResult<ReadOnlyMemory<int>>(new int[1]);
+
+                public ValueTask<Memory<double>> LoadValueAsync() => default;
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("def values(self) -> memoryview:");
+        await Assert.That(stub).Contains("def scratch() -> memoryview: ...");
+        await Assert.That(stub).Contains("def bytes() -> memoryview: ...");
+        await Assert.That(stub).Contains("def load_async(self) -> Awaitable[memoryview]: ...");
+        await Assert.That(stub).Contains("def load_value_async(self) -> Awaitable[memoryview]: ...");
+
+        var source = result.Source!;
+        await Assert.That(source).Contains("global::PyDotNet.Exports.PyMemoryResult.Wrap(global::Sample.Samples.Scratch())");
+        await Assert.That(source).Contains("global::PyDotNet.Exports.PyMemoryResult.Wrap(self.Values)");
+        await Assert.That(source).Contains("global::PyDotNet.Exports.PyMemoryResult.WrapAsync(self.LoadAsync())");
     }
 
     [Test]

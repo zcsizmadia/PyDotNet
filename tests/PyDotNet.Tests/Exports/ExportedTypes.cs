@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 using PyDotNet.Exports;
@@ -192,4 +193,88 @@ public static class Buffers
     public static void Fill(Span<int> values, int value) => values.Fill(value);
 
     public static int Length(ReadOnlySpan<byte> data) => data.Length;
+}
+
+/// <summary>Lends .NET memory to Python without copying (Phase 3b).</summary>
+[PyExport]
+public sealed class Samples
+{
+    private readonly double[] _values = [1.5, 2.5, 3.5];
+    private readonly float[] _scratch = new float[4];
+
+    /// <summary>The values, read-only.</summary>
+    public ReadOnlyMemory<double> Values => _values;
+
+    /// <summary>A writable buffer; what Python writes, .NET reads.</summary>
+    public Memory<float> Scratch() => _scratch;
+
+    /// <summary>The sum of the scratch buffer, as .NET sees it.</summary>
+    public double ScratchSum()
+    {
+        var total = 0.0;
+        foreach (var value in _scratch)
+        {
+            total += value;
+        }
+
+        return total;
+    }
+
+    public static ReadOnlyMemory<byte> Bytes() => "abc"u8.ToArray();
+
+    public static Memory<long> Empty() => Memory<long>.Empty;
+
+    public static Memory<ulong> Largest() => new ulong[] { ulong.MaxValue };
+
+    public static async Task<ReadOnlyMemory<int>> LoadAsync()
+    {
+        await Task.Yield();
+        return new[] { 1, 2, 3 };
+    }
+
+    /// <summary>
+    /// Memory from a manager that counts pins under <paramref name="counter"/>, so a test
+    /// can see Python release it. A new array, referenced only by the manager, so a pin
+    /// keeping it alive is the only thing keeping it alive. Tests run in parallel, so each
+    /// uses its own counter.
+    /// </summary>
+    public static Memory<int> Tracked(string counter, int length) => new CountingManager(counter, length).Memory;
+
+    /// <summary>Pins taken by <see cref="Tracked"/> under <paramref name="counter"/> and not yet released.</summary>
+    public static int OutstandingPins(string counter) => CountingManager.Outstanding(counter);
+
+    public static void CollectGarbage()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    private sealed class CountingManager(string counter, int length) : MemoryManager<int>
+    {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _outstanding = new();
+        private readonly int[] _array = Enumerable.Range(0, length).ToArray();
+        private System.Runtime.InteropServices.GCHandle _pin;
+
+        internal static int Outstanding(string counter) => _outstanding.GetValueOrDefault(counter);
+
+        public override Span<int> GetSpan() => _array;
+
+        public override unsafe MemoryHandle Pin(int elementIndex = 0)
+        {
+            _outstanding.AddOrUpdate(counter, 1, static (_, n) => n + 1);
+            _pin = System.Runtime.InteropServices.GCHandle.Alloc(_array, System.Runtime.InteropServices.GCHandleType.Pinned);
+            return new MemoryHandle((int*)_pin.AddrOfPinnedObject() + elementIndex, default, this);
+        }
+
+        public override void Unpin()
+        {
+            _pin.Free();
+            _outstanding.AddOrUpdate(counter, 0, static (_, n) => n - 1);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
 }

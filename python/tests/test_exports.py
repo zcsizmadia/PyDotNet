@@ -219,6 +219,15 @@ class SpanTests(unittest.TestCase):
             self.Calculator().add_all(array.array("i", [1]))
         self.assertIn("argument 'values'", str(caught.exception))
 
+    def test_memory_is_lent_without_copying(self):
+        calculator = self.Calculator()
+        registers = calculator.registers()
+        self.assertIsInstance(registers, memoryview)
+        self.assertEqual((registers.format, len(registers), registers.readonly), ("d", 4, False))
+        registers[0] = 1.5
+        registers[3] = 2.5
+        self.assertEqual(calculator.add_registers(), 4.0)
+
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
@@ -233,6 +242,7 @@ class StubTests(unittest.TestCase):
         self.assertIn("class StringBuilder:", text)
         self.assertIn("def report(self) -> StringBuilder:", text)
         self.assertIn("def add_all(self, values: Buffer) -> float:", text)
+        self.assertIn("def registers(self) -> memoryview:", text)
         self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):

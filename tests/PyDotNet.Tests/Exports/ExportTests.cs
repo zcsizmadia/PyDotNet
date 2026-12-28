@@ -44,7 +44,7 @@ public sealed class ExportTests
 
         Run(nameof(Install_IsIdempotent) + "_again", """
             import pydotnet_tests
-            assert sorted(pydotnet_tests.__all__) == ['Buffers', 'DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
+            assert sorted(pydotnet_tests.__all__) == ['Buffers', 'DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Samples', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
             """);
     }
 
@@ -556,6 +556,121 @@ public sealed class ExportTests
                     pass
                 else:
                     raise AssertionError('expected TypeError for a transposed array')
+            """);
+    }
+
+    [Test]
+    public async Task MemoryResults_AreLentWithoutCopying()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(MemoryResults_AreLentWithoutCopying), """
+            import gc
+            from pydotnet_tests import Samples
+            s = Samples()
+
+            values = s.values
+            assert isinstance(values, memoryview)
+            assert values.readonly and values.format == 'd' and values.itemsize == 8
+            assert values.tolist() == [1.5, 2.5, 3.5]
+            try:
+                values[0] = 0.0
+            except TypeError:
+                pass
+            else:
+                raise AssertionError('a ReadOnlyMemory view must be read-only')
+
+            # Writes land in .NET's own array: nothing was copied.
+            scratch = s.scratch()
+            assert not scratch.readonly and scratch.format == 'f'
+            scratch[1] = 2.5
+            scratch[3] = 4.0
+            assert s.scratch_sum() == 6.5
+
+            b = Samples.bytes()
+            assert b.format == 'B' and bytes(b) == b'abc' and b.readonly
+
+            empty = Samples.empty()
+            assert len(empty) == 0 and empty.format == 'q'
+
+            assert Samples.largest().tolist() == [2**64 - 1]
+
+            import asyncio
+            async def load():
+                return await Samples.load_async()
+
+            loaded = asyncio.run(load())
+            assert isinstance(loaded, memoryview) and loaded.tolist() == [1, 2, 3]
+            """);
+    }
+
+    [Test]
+    public async Task MemoryResults_StayPinnedUntilPythonReleasesThem()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(MemoryResults_StayPinnedUntilPythonReleasesThem), """
+            import gc
+            from pydotnet_tests import Samples
+            assert Samples.outstanding_pins('lifetime') == 0
+
+            view = Samples.tracked('lifetime', 1000)
+            assert Samples.outstanding_pins('lifetime') == 1
+
+            # .NET holds nothing else: the pin alone keeps the memory valid through a GC.
+            Samples.collect_garbage()
+            assert view[999] == 999 and sum(view) == sum(range(1000))
+
+            # A slice holds it too, after the original view is gone.
+            tail = view[990:]
+            del view
+            gc.collect()
+            Samples.collect_garbage()
+            assert Samples.outstanding_pins('lifetime') == 1
+            assert tail.tolist() == list(range(990, 1000))
+
+            del tail
+            gc.collect()
+            assert Samples.outstanding_pins('lifetime') == 0, Samples.outstanding_pins('lifetime')
+
+            # A released view refuses access rather than reading unpinned memory.
+            view = Samples.tracked('lifetime', 3)
+            view.release()
+            gc.collect()
+            assert Samples.outstanding_pins('lifetime') == 0
+            """);
+    }
+
+    [Test]
+    public async Task MemoryResults_WrapAsNumPyArraysWithoutCopying()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(MemoryResults_WrapAsNumPyArraysWithoutCopying), """
+            try:
+                import numpy as np
+            except ImportError:
+                np = None
+            if np is not None:
+                import gc
+                from pydotnet_tests import Samples
+                s = Samples()
+
+                a = np.asarray(s.scratch())
+                assert a.dtype == np.float32 and a.shape == (4,)
+                a[:] = 1.0
+                assert s.scratch_sum() == 4.0
+
+                v = np.asarray(s.values)
+                assert v.dtype == np.float64 and not v.flags.writeable
+
+                # The array alone keeps the memory pinned.
+                t = np.frombuffer(Samples.tracked('numpy', 10), dtype=np.int32)
+                gc.collect()
+                assert Samples.outstanding_pins('numpy') == 1 and t.sum() == 45
+                del t
+                gc.collect()
+                assert Samples.outstanding_pins('numpy') == 0
             """);
     }
 

@@ -18,6 +18,19 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Memory results lent to Python (preview).** An exported method or property returning
+  `Memory<T>` or `ReadOnlyMemory<T>`, `T` a primitive number, gives Python a
+  `memoryview` over the .NET memory, without copying. So does a `Task` or `ValueTask` of
+  one.
+  - The memory stays pinned until Python releases the last view, including slices and
+    NumPy arrays over it.
+  - `ReadOnlyMemory<T>` views are read-only.
+  - An exported `ReadOnlyMemory<byte>` result used to arrive as `bytes`; it is now a
+    read-only `memoryview`. Call `bytes(result)` for a copy. Conversion outside exports is
+    unchanged.
+
+  See [Exporting C# classes to Python](docs/exports.md#returning-memory).
+  ([#190](https://github.com/zcsizmadia/PyDotNet/issues/190))
 - **Span parameters over Python buffers (preview).** An exported method's
   `ReadOnlySpan<T>` or `Span<T>` parameter reads or writes a NumPy array, `bytes`,
   `bytearray`, `array.array` or `memoryview` in place, without copying.
