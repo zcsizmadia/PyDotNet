@@ -86,20 +86,7 @@ internal static unsafe class PyMemoryExport
                 "Memory cannot cross to Python in this interpreter: no exported module has been loaded.");
         }
 
-        var pinned = new Pinned(memory);
-        var handle = GCHandle.Alloc(pinned);
-        var capsule = NativeMethods.PyCapsule_NewRaw(
-            GCHandle.ToIntPtr(handle),
-            _capsuleNamePin.AddrOfPinnedObject(),
-            (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, void>)&CapsuleDestructor);
-
-        if (capsule == IntPtr.Zero)
-        {
-            handle.Free();
-            pinned.Dispose();
-            PythonException.ThrowIfPythonErrorOccurred();
-            throw new PyInteropException("PyCapsule_New returned null while lending memory to Python.");
-        }
+        var capsule = NewCapsule(memory);
 
         // From here the capsule owns the pin: releasing it unpins.
         try
@@ -140,6 +127,42 @@ internal static unsafe class PyMemoryExport
         finally
         {
             NativeMethods.Py_DecRef(capsule);
+        }
+    }
+
+    /// <summary>
+    /// Pins <paramref name="memory"/> and returns a capsule that owns the pin: its
+    /// destructor unpins. Returns a new reference.
+    /// </summary>
+    private static IntPtr NewCapsule(PyMemoryResult memory)
+    {
+        var pinned = new Pinned(memory);
+        var handle = default(GCHandle);
+        try
+        {
+            handle = GCHandle.Alloc(pinned);
+            var capsule = NativeMethods.PyCapsule_NewRaw(
+                GCHandle.ToIntPtr(handle),
+                _capsuleNamePin.AddrOfPinnedObject(),
+                (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, void>)&CapsuleDestructor);
+
+            if (capsule == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+                throw new PyInteropException("PyCapsule_New returned null while lending memory to Python.");
+            }
+
+            return capsule;
+        }
+        catch
+        {
+            if (handle.IsAllocated)
+            {
+                handle.Free();
+            }
+
+            pinned.Dispose();
+            throw;
         }
     }
 
