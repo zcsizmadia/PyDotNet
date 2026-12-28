@@ -156,12 +156,13 @@ internal static unsafe class PyMemoryExport
         }
         catch
         {
+            // Unpin first, so nothing after it can leave the memory pinned.
+            pinned.Dispose();
             if (handle.IsAllocated)
             {
                 handle.Free();
             }
 
-            pinned.Dispose();
             throw;
         }
     }
