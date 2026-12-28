@@ -13,7 +13,7 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 > in [#105](https://github.com/zcsizmadia/PyDotNet/issues/105).
 
 > **Plugin packages** — typed, idiomatic C# wrappers for popular Python libraries ship as separate NuGet packages built on top of PyDotNet core:
-> [`PyDotNet.NumPy`](docs/numpy.md) · [`PyDotNet.DataFrames`](docs/dataframes.md) · [`PyDotNet.Torch`](docs/torch.md) · [`PyDotNet.Matplotlib`](docs/matplotlib.md) · [`PyDotNet.Extensions.Hosting`](docs/hosting.md) · `PyDotNet.LangChain` _(planned)_
+> [`PyDotNet.NumPy`](docs/numpy.md) · [`PyDotNet.DataFrames`](docs/dataframes.md) · [`PyDotNet.Torch`](docs/torch.md) · [`PyDotNet.Matplotlib`](docs/matplotlib.md) · [`PyDotNet.Arrow`](docs/arrow.md) · [`PyDotNet.Extensions.Hosting`](docs/hosting.md) · `PyDotNet.LangChain` _(planned)_
 
 [![Sponsor me](https://img.shields.io/badge/Sponsor-me-pink?style=flat&logo=github-sponsors)](https://github.com/sponsors/zcsizmadia)
 [![Build](https://github.com/zcsizmadia/PyDotNet/actions/workflows/build.yml/badge.svg)](https://github.com/zcsizmadia/PyDotNet/actions/workflows/build.yml)
@@ -1618,6 +1618,7 @@ Each plugin is a separate NuGet package with zero-copy data sharing, async reduc
 | **LangChain** | `PyDotNet.LangChain` | 🗓 Planned | — |
 | **Matplotlib** | `PyDotNet.Matplotlib` | ✅ Released | [docs/matplotlib.md](docs/matplotlib.md) |
 | **Hosting / DI** | `PyDotNet.Extensions.Hosting` | ✅ Released | [docs/hosting.md](docs/hosting.md) |
+| **Arrow for exports** | `PyDotNet.Arrow` | 🧪 Preview | [docs/arrow.md](docs/arrow.md) |
 
 ### Python API coverage
 

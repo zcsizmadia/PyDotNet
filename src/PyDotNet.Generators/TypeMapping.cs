@@ -65,6 +65,73 @@ internal sealed class TypeMapping(string currentModule)
     }
 
     /// <summary>
+    /// Whether the exporting assembly references PyDotNet.Arrow, which exchanges
+    /// Apache.Arrow data with Python. Without it, Arrow types cross as handles.
+    /// </summary>
+    internal bool ArrowAvailable { get; set; }
+
+    /// <summary>The Apache.Arrow type <paramref name="type"/> is, if one PyDotNet.Arrow exchanges.</summary>
+    internal static ArrowKind? ArrowType(ITypeSymbol type) =>
+        type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) switch
+        {
+            "global::Apache.Arrow.RecordBatch" => ArrowKind.RecordBatch,
+            "global::Apache.Arrow.Ipc.IArrowArrayStream" => ArrowKind.Stream,
+            _ => null,
+        };
+
+    /// <summary>The Apache.Arrow type of a result: the type itself, or a task's result.</summary>
+    internal static ArrowKind? ArrowResultType(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic && IsTaskLike(generic.ConstructedFrom)
+            ? ArrowType(generic.TypeArguments[0])
+            : ArrowType(type);
+
+    /// <summary>The stub spelling of an Arrow parameter: what Python may pass.</summary>
+    internal string ArrowParameterStub(ArrowKind kind)
+    {
+        Imports.Add("from pydotnet import ArrowStreamExportable");
+        if (kind == ArrowKind.Stream)
+        {
+            return "ArrowStreamExportable";
+        }
+
+        Imports.Add("from pydotnet import ArrowArrayExportable");
+        return "ArrowArrayExportable | ArrowStreamExportable";
+    }
+
+    /// <summary>
+    /// The stub spelling of an Arrow result, exported as a <c>pydotnet.ArrowStream</c>:
+    /// a <c>RecordBatch</c> or <c>IArrowArrayStream</c>, or a task of one. Null for anything
+    /// else, or without PyDotNet.Arrow.
+    /// </summary>
+    internal string? ArrowReturn(ITypeSymbol type, out HandleKind kind)
+    {
+        kind = HandleKind.None;
+        if (!ArrowAvailable)
+        {
+            return null;
+        }
+
+        var isTask = type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic && IsTaskLike(generic.ConstructedFrom);
+        var result = isTask ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+        if (ArrowType(result) is null)
+        {
+            return null;
+        }
+
+        Imports.Add("from pydotnet import ArrowStream");
+        var stub = result.NullableAnnotation == NullableAnnotation.Annotated ? "ArrowStream | None" : "ArrowStream";
+        if (!isTask)
+        {
+            kind = HandleKind.Arrow;
+            return stub;
+        }
+
+        kind = HandleKind.ArrowAsync;
+        Imports.Add("from collections.abc import Awaitable");
+        return $"Awaitable[{stub}]";
+    }
+
+    /// <summary>
     /// The stub spelling of a result lent to Python as a <c>memoryview</c>, without copying:
     /// a <c>Memory&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c> of a primitive number, or a
     /// <c>Task</c> or <c>ValueTask</c> of one. Null for anything else.
@@ -453,9 +520,25 @@ internal enum HandleKind
     /// <summary>Not a handle: a task's memory result, lent to Python as a <c>memoryview</c>.</summary>
     MemoryAsync,
 
+    /// <summary>Not a handle: Arrow data handed to Python as a <c>pydotnet.ArrowStream</c>.</summary>
+    Arrow,
+
+    /// <summary>Not a handle: a task's Arrow result, handed to Python as a <c>pydotnet.ArrowStream</c>.</summary>
+    ArrowAsync,
+
     /// <summary>The result of a <c>Task&lt;T&gt;</c>.</summary>
     Task,
 
     /// <summary>The result of a <c>ValueTask&lt;T&gt;</c>.</summary>
     ValueTask,
+}
+
+/// <summary>An Apache.Arrow type PyDotNet.Arrow exchanges with Python.</summary>
+internal enum ArrowKind
+{
+    /// <summary><c>Apache.Arrow.RecordBatch</c>.</summary>
+    RecordBatch,
+
+    /// <summary><c>Apache.Arrow.Ipc.IArrowArrayStream</c>.</summary>
+    Stream,
 }

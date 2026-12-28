@@ -229,6 +229,33 @@ class SpanTests(unittest.TestCase):
         self.assertEqual(calculator.add_registers(), 4.0)
 
 
+try:
+    import pyarrow
+except ImportError:
+    pyarrow = None
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class ArrowTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.Calculator = pydotnet.load(LIBRARY).Calculator
+
+    def test_result_is_a_pydotnet_arrow_stream(self):
+        stream = self.Calculator(2).ledger()
+        self.assertIsInstance(stream, pydotnet.ArrowStream)
+        self.assertIsInstance(stream, pydotnet.ArrowStreamExportable)
+
+    @unittest.skipUnless(pyarrow, "pyarrow is not installed")
+    def test_arrow_data_crosses_both_ways(self):
+        calculator = self.Calculator(1)
+        batch = pyarrow.record_batch({"v": pyarrow.array([2.0, 3.0])})
+        self.assertEqual(calculator.add_column(batch, "v"), 6.0)
+        ledger = pyarrow.table(calculator.ledger())
+        self.assertEqual(ledger.to_pylist(), [{"total": 6.0, "operations": 2}])
+
+
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
 
@@ -243,6 +270,8 @@ class StubTests(unittest.TestCase):
         self.assertIn("def report(self) -> StringBuilder:", text)
         self.assertIn("def add_all(self, values: Buffer) -> float:", text)
         self.assertIn("def registers(self) -> memoryview:", text)
+        self.assertIn("def ledger(self) -> ArrowStream:", text)
+        self.assertIn("from pydotnet import ArrowStream", text)
         self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):

@@ -18,6 +18,17 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
+  - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and
+    `IArrowArrayStream`.
+  - These are exchanged with pyarrow, Polars and pandas through the Arrow PyCapsule
+    interface, without copying.
+  - Results arrive in Python as `pydotnet.ArrowStream`.
+  - Without the package, the new warning PYX013 says to add it.
+
+  See [PyDotNet.Arrow](docs/arrow.md) and
+  [Exporting C# classes to Python](docs/exports.md#arrow-tables).
+  ([#192](https://github.com/zcsizmadia/PyDotNet/issues/192))
 - **Memory results lent to Python (preview).** An exported method or property returning
   `Memory<T>` or `ReadOnlyMemory<T>`, `T` a primitive number, gives Python a
   `memoryview` over the .NET memory, without copying. So does a `Task` or `ValueTask` of

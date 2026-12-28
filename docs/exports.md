@@ -321,6 +321,65 @@ sensor.buffer()[0] = 1.0          # .NET sees the write
 - **Arrays:** a `T[]` result is converted to a `list`, as everywhere in PyDotNet. Return
   `array.AsMemory()` to lend it instead.
 
+## Arrow tables
+
+With the [PyDotNet.Arrow](arrow.md) package referenced, `RecordBatch` and
+`IArrowArrayStream` from [Apache.Arrow](https://www.nuget.org/packages/Apache.Arrow)
+cross to and from Python as Arrow data, through the
+[Arrow PyCapsule interface](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html).
+Nothing is copied in either direction.
+
+```csharp
+[PyExport]
+public static class Features
+{
+    public static RecordBatch Normalize(RecordBatch batch) { ... }
+    public static long CountRows(IArrowArrayStream stream) { ... }
+}
+```
+
+```python
+out = Features.normalize(pa.record_batch(...))   # a pyarrow batch in
+table = pa.table(out)                            # a pydotnet.ArrowStream out
+Features.count_rows(polars_frame)                # anything with __arrow_c_stream__
+```
+
+- **What Python may pass:**
+  - `IArrowArrayStream` takes anything with `__arrow_c_stream__`: a pyarrow `Table` or
+    `RecordBatchReader`, a Polars `DataFrame`, or a pandas `DataFrame` (2.2 and later).
+  - `RecordBatch` also takes anything with `__arrow_c_array__`, such as a
+    `pyarrow.RecordBatch`, and refuses a stream of more or fewer than one batch.
+  - Anything else raises `TypeError` naming the argument.
+- **Parameters are lent for the call.** The data is released when the method returns, as
+  a span's is. To keep it, copy it.
+- **Batches you read are yours.** Dispose the batches you read from a stream parameter, as
+  with any Apache.Arrow stream.
+- **Results are handed over.** A returned batch or stream belongs to the result from then
+  on. PyDotNet disposes it once Python has read it, and Python's arrays stay valid after
+  that. Don't return a batch you keep using, or dispose yourself. A method may return the
+  batch or stream it was given.
+- **What Python gets:** a `pydotnet.ArrowStream`. `pa.table()`, `pl.from_arrow()` and
+  `pa.RecordBatchReader.from_stream()` all read it. It can be read once.
+- **Refused at build time:**
+  - Arrow parameters on `async` methods, since they would be released before the task
+    finishes. `Task<RecordBatch>` and `Task<IArrowArrayStream>` results are fine.
+  - Arrow properties, since reading a property should not hand its data over.
+- **Stubs:** parameters are typed `pydotnet.ArrowStreamExportable` (with
+  `ArrowArrayExportable` for a `RecordBatch`), and results `pydotnet.ArrowStream`.
+
+Without PyDotNet.Arrow, warning PYX013 says to add it, and the values cross as handles.
+
+## Libraries with NuGet dependencies
+
+`pydotnet.load()` resolves an assembly's dependencies from the folder it is in, using its
+`.deps.json`. A library's `dotnet build` output does not contain its NuGet packages, such as
+Apache.Arrow when it uses PyDotNet.Arrow. Either load the `dotnet publish` output, or add
+this to the library's project file:
+
+```xml
+<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+```
+
 ## Type stubs
 
 The generator also writes a `.pyi` stub of the module and embeds it in the assembly.

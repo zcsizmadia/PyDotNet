@@ -8,10 +8,14 @@
     <RootNamespace>PyDotNet.Hosting.TestLibrary</RootNamespace>
     <AssemblyName>PyDotNet.Hosting.TestLibrary</AssemblyName>
     <NoWarn>$(NoWarn);CS1591;CA1822</NoWarn>
+    <!-- pydotnet.load() resolves dependencies next to the assembly: a library's build
+         output leaves NuGet packages, such as Apache.Arrow, in the package cache. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
+    <ProjectReference Include="../../src/PyDotNet.Arrow/PyDotNet.Arrow.csproj" />
     <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />

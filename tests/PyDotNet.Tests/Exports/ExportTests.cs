@@ -44,7 +44,7 @@ public sealed class ExportTests
 
         Run(nameof(Install_IsIdempotent) + "_again", """
             import pydotnet_tests
-            assert sorted(pydotnet_tests.__all__) == ['Buffers', 'DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Locker', 'QueueOfString', 'Samples', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
+            assert sorted(pydotnet_tests.__all__) == ['Buffers', 'DotNetMath', 'ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'ForeignFactory', 'Frames', 'Locker', 'QueueOfString', 'Samples', 'Stream', 'StringBuilder', 'Vault'], pydotnet_tests.__all__
             """);
     }
 
@@ -671,6 +671,135 @@ public sealed class ExportTests
                 del t
                 gc.collect()
                 assert Samples.outstanding_pins('numpy') == 0
+            """);
+    }
+
+    [Test]
+    public async Task ArrowData_CrossesWithoutCopying()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ArrowData_CrossesWithoutCopying), """
+            try:
+                import pyarrow as pa
+            except ImportError:
+                pa = None
+            if pa is not None:
+                import pydotnet_tests
+                from pydotnet_tests import Frames
+
+                # In: a RecordBatch, a Table and a reader, read where pyarrow put them.
+                batch = pa.record_batch({'x': pa.array([1, 2, 3], pa.int64())})
+                assert Frames.sum(batch, 'x') == 6
+                assert Frames.address(batch, 'x') == batch.column(0).buffers()[1].address
+                assert Frames.sum(pa.table(batch), 'x') == 6
+                table = pa.concat_tables([pa.table(batch)] * 3)
+                assert Frames.count_rows(table) == 9
+                assert Frames.count_rows(pa.RecordBatchReader.from_batches(batch.schema, [batch, batch])) == 6
+
+                # Out: a batch, a stream of several, and a task's batch.
+                t = pa.table(Frames.squares(4))
+                assert t.column('square').to_pylist() == [0, 1, 4, 9]
+                assert t.column('label').to_pylist() == ['row 0', 'row 1', 'row 2', 'row 3']
+                streamed = pa.table(Frames.stream(3, 2))
+                assert streamed.num_rows == 6 and streamed.column('square').to_pylist()[-1] == 25
+
+                import asyncio
+                async def load():
+                    return await Frames.squares_async(2)
+                assert pa.table(asyncio.run(load())).num_rows == 2
+
+                # A result outlives the .NET objects behind it.
+                kept = pa.table(Frames.squares(1000))
+                import gc; gc.collect()
+                assert kept.column('square')[999].as_py() == 999 * 999
+            """);
+    }
+
+    [Test]
+    public async Task ArrowData_ReturnedArguments_AreHandedOver()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ArrowData_ReturnedArguments_AreHandedOver), """
+            try:
+                import pyarrow as pa
+            except ImportError:
+                pa = None
+            if pa is not None:
+                from pydotnet_tests import Frames
+                batch = pa.record_batch({'x': pa.array(range(100), pa.int64())})
+
+                # The wrapper must not release what the method returned.
+                echoed = pa.table(Frames.echo(batch))
+                assert echoed.column('x').to_pylist() == list(range(100))
+                assert Frames.echo() is None
+
+                passed = pa.table(Frames.pass_(pa.table(batch)))
+                assert passed.num_rows == 100
+            """);
+    }
+
+    [Test]
+    public async Task ArrowData_IsRefusedWhenItIsNotArrow()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ArrowData_IsRefusedWhenItIsNotArrow), """
+            from pydotnet_tests import Frames
+
+            def refused(call, *fragments):
+                try:
+                    call()
+                except TypeError as e:
+                    for fragment in fragments:
+                        assert fragment in str(e), str(e)
+                else:
+                    raise AssertionError('expected TypeError')
+
+            refused(lambda: Frames.sum([1, 2], 'x'), "Frames.sum() argument 'batch'", "Python 'list'")
+            refused(lambda: Frames.count_rows(None), 'got None')
+
+            try:
+                import pyarrow as pa
+            except ImportError:
+                pa = None
+            if pa is not None:
+                b = pa.record_batch({'x': pa.array([1], pa.int64())})
+                many = pa.RecordBatchReader.from_batches(b.schema, [b, b])
+                refused(lambda: Frames.sum(many, 'x'), 'more than one', 'IArrowArrayStream')
+
+                # A result is read once.
+                s = Frames.squares(1)
+                assert 'unread' in repr(s) and (type(s).__module__, type(s).__name__) == ('pydotnet', 'ArrowStream')
+                pa.table(s)
+                try:
+                    pa.table(s)
+                except RuntimeError as e:
+                    assert 'already been read' in str(e)
+                else:
+                    raise AssertionError('expected RuntimeError on a second read')
+            """);
+    }
+
+    [Test]
+    public async Task ArrowData_AcceptsPolarsFrames()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(ArrowData_AcceptsPolarsFrames), """
+            try:
+                import polars as pl
+            except ImportError:
+                pl = None
+            if pl is not None and hasattr(pl.DataFrame, '__arrow_c_stream__'):
+                from pydotnet_tests import Frames
+                df = pl.DataFrame({'x': [1, 2, 3, 4]}, schema={'x': pl.Int64})
+                assert Frames.count_rows(df) == 4
+                assert Frames.sum(df, 'x') == 10
+                back = pl.from_arrow(__import__('pyarrow').table(Frames.squares(3))) if __import__('importlib').util.find_spec('pyarrow') else None
+                if back is not None:
+                    assert back['square'].to_list() == [0, 1, 4]
             """);
     }
 

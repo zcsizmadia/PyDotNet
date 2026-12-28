@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(DefaultTargetFrameworks)</TargetFrameworks>
+    <OutputType>Library</OutputType>
+    <RootNamespace>PyDotNet.Arrow</RootNamespace>
+    <AssemblyName>PyDotNet.Arrow</AssemblyName>
+    <Description>Apache Arrow for PyDotNet exports: C# methods exported to Python take and return Apache.Arrow record batches and streams, exchanged with pyarrow, Polars and pandas without copying.</Description>
+    <PackageTags>python;arrow;apache-arrow;pyarrow;polars;pandas;interop;dotnet;zero-copy</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>true</IsPackable>
+    <PackageReadmeFile>arrow.md</PackageReadmeFile>
+    <!-- A new package: nothing to compare against until its first release. -->
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../../docs/arrow.md"
+          Pack="true" PackagePath="/"
+          Condition="Exists('$(MSBuildThisFileDirectory)../../docs/arrow.md')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Apache.Arrow" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../PyDotNet/PyDotNet.csproj" />
+  </ItemGroup>
+
+</Project>

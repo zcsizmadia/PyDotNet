@@ -1,5 +1,11 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
+
+using Apache.Arrow;
+using Apache.Arrow.Ipc;
+using Apache.Arrow.Types;
 
 using PyDotNet.Exports;
 using PyDotNet.Types;
@@ -274,6 +280,94 @@ public sealed class Samples
         }
 
         protected override void Dispose(bool disposing)
+        {
+        }
+    }
+}
+
+/// <summary>Exchanges Arrow data with Python through PyDotNet.Arrow (Phase 3d).</summary>
+[PyExport]
+public static class Frames
+{
+    /// <summary>The sum of an int64 column.</summary>
+    public static long Sum(RecordBatch batch, string column)
+    {
+        var values = (Int64Array)batch.Column(column);
+        var total = 0L;
+        for (var i = 0; i < values.Length; i++)
+        {
+            total += values.GetValue(i) ?? 0;
+        }
+
+        return total;
+    }
+
+    /// <summary>Where an int64 column's values are, to show nothing was copied.</summary>
+    public static unsafe long Address(RecordBatch batch, string column) =>
+        (long)Unsafe.AsPointer(ref MemoryMarshal.GetReference(((Int64Array)batch.Column(column)).Values));
+
+    /// <summary>The rows across every batch of a stream.</summary>
+    public static long CountRows(IArrowArrayStream stream)
+    {
+        var rows = 0L;
+        while (stream.ReadNextRecordBatchAsync().AsTask().GetAwaiter().GetResult() is { } batch)
+        {
+            using (batch)
+            {
+                rows += batch.Length;
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>A batch of 0², 1², …: column 'square' (int64) and 'label' (string).</summary>
+    public static RecordBatch Squares(int count) => Build(0, count);
+
+    /// <summary>A stream of <paramref name="batches"/> batches of squares.</summary>
+    public static IArrowArrayStream Stream(int batches, int rows) => new Batches(batches, rows);
+
+    public static async Task<RecordBatch> SquaresAsync(int count)
+    {
+        await Task.Yield();
+        return Build(0, count);
+    }
+
+    /// <summary>Returns what it was given: the export takes the argument over.</summary>
+    public static RecordBatch? Echo(RecordBatch? batch = null) => batch;
+
+    /// <summary>Returns the stream it was given.</summary>
+    public static IArrowArrayStream Pass(IArrowArrayStream stream) => stream;
+
+    private static RecordBatch Build(int start, int count)
+    {
+        var squares = new Int64Array.Builder();
+        var labels = new StringArray.Builder();
+        for (var i = start; i < start + count; i++)
+        {
+            squares.Append((long)i * i);
+            labels.Append($"row {i}");
+        }
+
+        return new RecordBatch.Builder()
+            .Append("square", false, squares.Build())
+            .Append("label", false, labels.Build())
+            .Build();
+    }
+
+    private sealed class Batches(int batches, int rows) : IArrowArrayStream
+    {
+        private int _next;
+
+        public Schema Schema { get; } = new Schema.Builder()
+            .Field(f => f.Name("square").DataType(Int64Type.Default).Nullable(false))
+            .Field(f => f.Name("label").DataType(StringType.Default).Nullable(false))
+            .Build();
+
+        public ValueTask<RecordBatch> ReadNextRecordBatchAsync(CancellationToken cancellationToken = default) =>
+            new(_next < batches ? Build(_next++ * rows, rows) : null!);
+
+        public void Dispose()
         {
         }
     }

@@ -112,4 +112,12 @@ internal static class Diagnostics
         Category,
         DiagnosticSeverity.Info,
         isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ArrowWithoutPackage = new(
+        "PYX013",
+        "Arrow data without PyDotNet.Arrow",
+        "{0} uses Apache.Arrow's {1}, which crosses to Python as an opaque handle. Reference the PyDotNet.Arrow package to exchange it as Arrow data, without copying.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }

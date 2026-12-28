@@ -20,8 +20,18 @@ import importlib
 import os
 import sys
 import threading
+import typing as _typing
 
-__all__ = ["Handle", "evaluate", "load", "runtime_directory", "stub"]
+__all__ = [
+    "ArrowArrayExportable",
+    "ArrowStream",
+    "ArrowStreamExportable",
+    "Handle",
+    "evaluate",
+    "load",
+    "runtime_directory",
+    "stub",
+]
 
 _ASSEMBLY = "PyDotNet.Embedding"
 _TYPE = f"PyDotNet.Embedding.EntryPoints, {_ASSEMBLY}"
@@ -265,4 +275,19 @@ def _retain(expression, abandoned=0):
 _start()
 
 # Defined by PyDotNet in the interpreter when it attaches.
-from _pydotnet_exports import Handle  # noqa: E402
+from _pydotnet_exports import ArrowStream, Handle  # noqa: E402
+
+
+@_typing.runtime_checkable
+class ArrowArrayExportable(_typing.Protocol):
+    """Anything that exports one Arrow record batch, such as a pyarrow.RecordBatch."""
+
+    def __arrow_c_array__(self, requested_schema: object | None = None) -> tuple[object, object]: ...
+
+
+@_typing.runtime_checkable
+class ArrowStreamExportable(_typing.Protocol):
+    """Anything that exports an Arrow stream: a pyarrow Table or RecordBatchReader, a
+    Polars DataFrame, a pandas DataFrame (2.2 and later), or a pydotnet.ArrowStream."""
+
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...

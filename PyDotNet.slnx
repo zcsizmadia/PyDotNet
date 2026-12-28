@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/PyDotNet.Arrow/PyDotNet.Arrow.csproj" />
     <Project Path="src/PyDotNet.DataFrames/PyDotNet.DataFrames.csproj" />
     <Project Path="src/PyDotNet.Embedding/PyDotNet.Embedding.csproj" />
     <Project Path="src/PyDotNet.Extensions.Hosting/PyDotNet.Extensions.Hosting.csproj" />

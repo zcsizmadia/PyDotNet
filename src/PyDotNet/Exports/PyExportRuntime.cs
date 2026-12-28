@@ -95,6 +95,40 @@ internal static unsafe class PyExportRuntime
             view = memoryview(owner)
             return view if fmt == 'B' else view.cast(fmt)
 
+        class ArrowStream:
+            '''Arrow data from .NET, read through the Arrow PyCapsule interface.
+
+            Pass it to any Arrow consumer: pyarrow.table(s), polars.from_arrow(s) or
+            pyarrow.RecordBatchReader.from_stream(s). Nothing is copied. It can be read
+            once: the consumer takes the data over.
+            '''
+
+            __slots__ = ('_capsule',)
+
+            def __new__(cls, *args, **kwargs):
+                raise TypeError("cannot create 'pydotnet.ArrowStream' instances: .NET returns them")
+
+            def __arrow_c_stream__(self, requested_schema=None):
+                # The spec allows ignoring requested_schema: the consumer casts if it must.
+                capsule = self._capsule
+                if capsule is None:
+                    raise RuntimeError(
+                        "this Arrow stream has already been read; call the .NET method again "
+                        "to read the data a second time")
+                self._capsule = None
+                return capsule
+
+            def __repr__(self):
+                state = 'read' if self._capsule is None else 'unread'
+                return f"<pydotnet.ArrowStream {state}>"
+
+        ArrowStream.__module__ = 'pydotnet'
+
+        def _arrow_stream(capsule):
+            stream = object.__new__(ArrowStream)
+            stream._capsule = capsule
+            return stream
+
         def _wrap(cls, handle):
             obj = object.__new__(cls)
             obj._pydotnet_handle = handle
@@ -192,6 +226,7 @@ internal static unsafe class PyExportRuntime
     private static IntPtr _handleClass;
     private static IntPtr _wrap;
     private static IntPtr _memoryview;
+    private static IntPtr _arrowStream;
 
     // The helper's equality, hashing and installation entry points, kept alive with it.
     private static readonly List<PyObject> _helpers = [];
@@ -432,6 +467,7 @@ internal static unsafe class PyExportRuntime
 
         _wrap = GetAttribute(module, "_wrap");
         _memoryview = GetAttribute(module, "_memoryview");
+        _arrowStream = GetAttribute(module, "_arrow_stream");
         _handleClass = GetAttribute(module, "Handle");
         _baseClass = GetAttribute(module, "ClrObject");
     }
@@ -567,6 +603,51 @@ internal static unsafe class PyExportRuntime
     /// reference. The caller holds the GIL.
     /// </summary>
     internal static IntPtr ToMemoryView(PyMemoryResult memory) => PyMemoryExport.ToMemoryView(memory, _memoryview);
+
+    /// <summary>
+    /// Wraps an <c>arrow_array_stream</c> capsule as a <c>pydotnet.ArrowStream</c>, which
+    /// takes over the reference. Returns a new reference. The caller holds the GIL.
+    /// </summary>
+    /// <param name="capsule">A new reference to the capsule; stolen, even on failure.</param>
+    internal static IntPtr ToArrowStream(IntPtr capsule)
+    {
+        try
+        {
+            if (_arrowStream == IntPtr.Zero)
+            {
+                throw new PyInteropException(
+                    "pydotnet.ArrowStream is not defined in this interpreter: no exported module has been loaded.");
+            }
+
+            var args = NativeMethods.PyTuple_New(1);
+            if (args == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            try
+            {
+                NativeMethods.Py_IncRef(capsule);
+                _ = NativeMethods.PyTuple_SetItem(args, 0, capsule); // steals
+                var stream = NativeMethods.PyObject_CallObject(_arrowStream, args);
+                if (stream == IntPtr.Zero)
+                {
+                    PythonException.ThrowIfPythonErrorOccurred();
+                    throw new PyInteropException("Could not wrap an Arrow stream for Python.");
+                }
+
+                return stream;
+            }
+            finally
+            {
+                NativeMethods.Py_DecRef(args);
+            }
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(capsule);
+        }
+    }
 
     private static IntPtr Wrap(IntPtr cls, object value)
     {
@@ -743,6 +824,12 @@ internal static unsafe class PyExportRuntime
             {
                 NativeMethods.Py_DecRef(_memoryview);
                 _memoryview = IntPtr.Zero;
+            }
+
+            if (_arrowStream != IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(_arrowStream);
+                _arrowStream = IntPtr.Zero;
             }
 
             if (_handleClass != IntPtr.Zero)

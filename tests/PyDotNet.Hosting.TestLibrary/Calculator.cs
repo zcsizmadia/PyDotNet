@@ -59,6 +59,19 @@ public sealed class Calculator(double start = 0)
 
     private readonly double[] _registers = new double[4];
 
+    /// <summary>The total and operation count, as one Arrow row.</summary>
+    public Apache.Arrow.RecordBatch Ledger() => new Apache.Arrow.RecordBatch.Builder()
+        .Append("total", false, new Apache.Arrow.DoubleArray.Builder().Append(Total).Build())
+        .Append("operations", false, new Apache.Arrow.Int32Array.Builder().Append(Operations).Build())
+        .Build();
+
+    /// <summary>Adds every value of a float64 column.</summary>
+    public double AddColumn(Apache.Arrow.RecordBatch batch, string column)
+    {
+        var values = (Apache.Arrow.DoubleArray)batch.Column(column);
+        return AddAll(values.Values);
+    }
+
     /// <summary>A report of the total, as a builder Python can add to.</summary>
     public StringBuilder Report() => new StringBuilder("total=").Append(Total);
 

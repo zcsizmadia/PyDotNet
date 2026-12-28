@@ -15,10 +15,19 @@ internal static class GeneratorHarness
     {
         var paths = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
-            .Append(typeof(PyExportAttribute).Assembly.Location);
+
+            // The test process loads PyDotNet.Arrow; a compilation has it only when asked.
+            .Where(path => !string.Equals(Path.GetFileName(path), "PyDotNet.Arrow.dll", StringComparison.OrdinalIgnoreCase))
+            .Append(typeof(PyExportAttribute).Assembly.Location)
+
+            // Apache.Arrow always, so a test can use its types without PyDotNet.Arrow.
+            .Append(typeof(Apache.Arrow.RecordBatch).Assembly.Location);
 
         return [.. paths.Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))];
     });
+
+    private static readonly Lazy<MetadataReference> _arrowPackage = new(() =>
+        MetadataReference.CreateFromFile(typeof(PyDotNet.Arrow.PyArrowInterop).Assembly.Location));
 
     internal sealed class Result(
         ImmutableArray<Diagnostic> generatorDiagnostics,
@@ -63,13 +72,18 @@ internal static class GeneratorHarness
         }
     }
 
-    internal static Result Run(string source, string assemblyName = "Sample.Library", DocumentationMode documentation = DocumentationMode.None)
+    /// <param name="arrow">Whether the compilation references PyDotNet.Arrow.</param>
+    internal static Result Run(
+        string source,
+        string assemblyName = "Sample.Library",
+        DocumentationMode documentation = DocumentationMode.None,
+        bool arrow = false)
     {
         var options = new CSharpParseOptions(LanguageVersion.Preview, documentation);
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [CSharpSyntaxTree.ParseText(source, options)],
-            _references.Value,
+            arrow ? _references.Value.Add(_arrowPackage.Value) : _references.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
