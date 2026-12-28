@@ -12,7 +12,9 @@ namespace PyDotNet.Generators;
 /// <remarks>
 /// Read from the syntax trivia rather than <see cref="ISymbol.GetDocumentationCommentXml"/>,
 /// which returns nothing unless the project generates a documentation file: a docstring
-/// should not depend on that setting.
+/// should not depend on that setting. A symbol from a referenced assembly has no syntax,
+/// and its comment comes from the XML documentation shipped beside that assembly, when
+/// there is one.
 /// </remarks>
 internal static class DocComments
 {
@@ -20,6 +22,11 @@ internal static class DocComments
 
     internal static string? Summary(ISymbol symbol)
     {
+        if (symbol.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return FromMetadata(symbol);
+        }
+
         foreach (var node in symbol.DeclaringSyntaxReferences.Select(r => CommentedNode(r.GetSyntax())))
         {
             // A primary constructor is declared by its type's declaration, whose comment
@@ -72,6 +79,33 @@ internal static class DocComments
         }
 
         return null;
+    }
+
+    private static string? FromMetadata(ISymbol symbol)
+    {
+        // A member of a constructed generic, such as List<int>.Add, is documented on its
+        // definition.
+        var xml = symbol.OriginalDefinition.GetDocumentationCommentXml(expandIncludes: true);
+        if (string.IsNullOrWhiteSpace(xml))
+        {
+            return null;
+        }
+
+        try
+        {
+            var summary = XElement.Parse(xml).Element("summary");
+            if (summary is null)
+            {
+                return null;
+            }
+
+            var flattened = Flatten(summary);
+            return flattened.Length == 0 ? null : flattened;
+        }
+        catch (System.Xml.XmlException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

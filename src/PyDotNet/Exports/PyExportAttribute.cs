@@ -12,12 +12,48 @@ namespace PyDotNet.Exports;
 /// <see cref="object.Equals(object)"/> and <see cref="object.GetHashCode"/>.
 /// </para>
 /// <para>
-/// A public member the projection cannot express is a build error rather than being left
-/// out silently. Exclude it with <see cref="PyIgnoreAttribute"/>, or rename it with
-/// <see cref="PyNameAttribute"/> when the problem is a name.
+/// On a class you own, a public member the projection cannot express is a build error
+/// rather than being left out silently. Exclude it with <see cref="PyIgnoreAttribute"/>,
+/// or rename it with <see cref="PyNameAttribute"/> when the problem is a name.
+/// </para>
+/// <para>
+/// A class you do not own, such as a BCL or third-party class, is exported from the
+/// assembly instead: <c>[assembly: PyExport(typeof(StringBuilder))]</c>. Its members cannot
+/// be changed or marked, so one the projection cannot express is left out and reported as
+/// information, and of overloads sharing a name one is chosen. <see cref="Name"/> and
+/// <see cref="Ignore"/> apply only to this form.
 /// </para>
 /// </remarks>
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
 public sealed class PyExportAttribute : Attribute
 {
+    /// <summary>Exports the class the attribute is on.</summary>
+    public PyExportAttribute()
+    {
+    }
+
+    /// <summary>
+    /// Exports <paramref name="type"/>, a class this assembly does not declare. Used on the
+    /// assembly: <c>[assembly: PyExport(typeof(StringBuilder))]</c>. A generic class must be
+    /// closed, such as <c>typeof(Queue&lt;string&gt;)</c>.
+    /// </summary>
+    /// <param name="type">The class to export.</param>
+    public PyExportAttribute(Type type) => Type = type;
+
+    /// <summary>The class exported from the assembly, or <see langword="null"/> on a class.</summary>
+    public Type? Type { get; }
+
+    /// <summary>
+    /// The Python class name. Defaults to the class's name, and for a closed generic to one
+    /// built from its type arguments, such as <c>QueueOfString</c>.
+    /// </summary>
+    public string? Name { get; set; }
+
+    /// <summary>
+    /// Members to leave out, each a C# member name (<c>"Append"</c>, every overload) or a
+    /// signature (<c>"Append(char)"</c>, one overload; <c>".ctor(int)"</c>, a constructor).
+    /// </summary>
+#pragma warning disable CA1819 // An attribute argument can only be an array.
+    public string[]? Ignore { get; set; }
+#pragma warning restore CA1819
 }

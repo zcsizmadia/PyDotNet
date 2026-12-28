@@ -101,6 +101,23 @@ internal static class Naming
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
     /// <summary>The <c>[PyName]</c> on <paramref name="symbol"/>, if any.</summary>
+    /// <summary>
+    /// The default Python name of a class exported with <c>[assembly: PyExport(typeof(T))]</c>:
+    /// its name, and for a closed generic its type arguments' names after it, such as
+    /// <c>QueueOfString</c> or <c>DictionaryOfStringAndInt32</c>.
+    /// </summary>
+    internal static string ForeignName(INamedTypeSymbol type) =>
+        type.TypeArguments.IsEmpty
+            ? type.Name
+            : type.Name + "Of" + string.Join("And", type.TypeArguments.Select(ArgumentName));
+
+    private static string ArgumentName(ITypeSymbol argument) => argument switch
+    {
+        INamedTypeSymbol named => ForeignName(named),
+        IArrayTypeSymbol array => "ArrayOf" + ArgumentName(array.ElementType),
+        _ => argument.Name,
+    };
+
     internal static string? ExplicitName(ISymbol symbol)
     {
         foreach (var attribute in symbol.GetAttributes())

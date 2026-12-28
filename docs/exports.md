@@ -112,15 +112,93 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 | PYX008 | Two members with the same Python name, such as overloads |
 | PYX009 | A `[PyName]` or module name that is not a Python identifier |
 | PYX010 | More parameters than a delegate can carry |
+| PYX011 | (Information) A member of a class you do not own, left out |
+| PYX012 | (Information) Which of a class you do not own's overloads was exported |
 
 Resolve each one with `[PyIgnore]` to leave the member out, or `[PyName("...")]` to give
 it another Python name.
 
+These rules are for classes you own. A class you do not own is exported differently, and
+its unsupported members are left out instead (see below).
+
 Not covered yet:
 
 - inherited members (only members the class declares are projected);
-- subclassing an exported class from Python;
-- types you do not own (Phase 2c).
+- subclassing an exported class from Python.
+
+## Classes you do not own
+
+A BCL or third-party class is exported from your assembly, by naming it:
+
+```csharp
+[assembly: PyExport(typeof(StringBuilder))]
+[assembly: PyExport(typeof(Queue<string>))]
+[assembly: PyExport(typeof(Math), Name = "DotNetMath")]
+[assembly: PyExport(typeof(Stream))]
+```
+
+```python
+from mylib import StringBuilder, QueueOfString, DotNetMath
+
+sb = StringBuilder()
+sb.append("a").append("b")
+str(sb)                    # 'ab'
+DotNetMath.max(2, 3.5)     # 3.5
+```
+
+The same projection applies as for your own classes. Because you can't change the class
+or mark its members, three things differ.
+
+**Unsupported members are left out, not errors.** Members with `Span<T>` parameters,
+`out` parameters, static fields and the like are skipped and reported as information
+(PYX011), naming the member and the reason. As warnings, they would fail any build that
+treats warnings as errors, over members you can't fix. The `.pyi` stub shows exactly what
+was exported. Members the library marks `[Obsolete]`, `[Experimental]` or
+`[EditorBrowsable(Never)]` are left out without a report.
+
+**One overload per name.** Python has no overloading, so of the overloads sharing a name
+the generator exports the one Python reaches most naturally, and reports the choice
+(PYX012):
+
+1. fewest parameters;
+2. then, position by position, `string`, then `double`, then `long`, then `int`, then
+   `bool`, then anything else;
+3. then declaration order.
+
+`double` ranks above the integer types because both Python `int` and `float` convert to
+it: `DotNetMath.max(2, 3.5)` works, where `Max(long, long)` would reject `3.5`. The same
+rule chooses among constructors. For example, `StringBuilder.append` is `Append(string)`
+and `StringBuilder()` is the parameterless constructor.
+
+**`Ignore` and `Name` take the place of `[PyIgnore]` and `[PyName]`:**
+
+```csharp
+[assembly: PyExport(typeof(StringBuilder), Name = "Builder",
+    Ignore = ["Clear", "Append(string)", ".ctor()"])]
+```
+
+- **`Name`:** the Python class name. It defaults to the class name, and for a closed
+  generic to the name followed by its type arguments, such as `QueueOfString`.
+- **`Ignore`:** C# member names or signatures.
+  - A name, such as `"Clear"`, leaves out every overload.
+  - A signature, such as `"Append(string)"`, leaves out one overload, so the next by
+    preference is chosen. Parameter types are written as in C#, without namespaces.
+  - `.ctor(...)` names a constructor.
+
+**What can be exported:**
+- **Allowed:** public classes, including static, abstract, nested and closed generic
+  ones.
+- **Abstract classes** have no `__init__`. Their value is in the instances .NET returns:
+  a `MemoryStream` returned from a method typed `Stream` arrives as the exported `Stream`.
+- **Build errors (PYX001):**
+  - structs, interfaces, enums, arrays and open generics;
+  - classes PyDotNet already converts, such as `string` or `List<T>`, since exporting
+    one would replace its conversion everywhere;
+  - a class exported twice, or also marked `[PyExport]` where it is declared.
+
+**Exporting changes the class's conversion process-wide.** Once an assembly exporting
+`StringBuilder` is loaded, every `StringBuilder` crossing to Python, from any code, is an
+instance of the exported class.
 
 ## Opaque handles
 

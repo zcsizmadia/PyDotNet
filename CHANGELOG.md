@@ -18,6 +18,17 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Exporting classes you do not own (preview).** `[assembly: PyExport(typeof(T))]`
+  exports a BCL or third-party class, such as `StringBuilder`, `Queue<string>` or
+  `Stream`, with no hand-written wrapper.
+  - Members the projection can't express are left out and reported as information
+    (PYX011).
+  - Of overloads sharing a name, the one Python reaches most naturally is exported
+    (PYX012).
+  - `Name` and `Ignore` on the attribute take the place of `[PyName]` and `[PyIgnore]`.
+
+  See [Exporting C# classes to Python](docs/exports.md#classes-you-do-not-own).
+  ([#185](https://github.com/zcsizmadia/PyDotNet/issues/185))
 - **Opaque handles for exported members (preview).** A parameter, return value or
   property of an exported class whose type is neither exported nor converted now crosses
   to Python as a `pydotnet.Handle`, instead of failing the build:

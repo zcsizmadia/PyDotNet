@@ -17,6 +17,12 @@ internal sealed class TypeMapping(string currentModule)
     internal SortedSet<string> Imports { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// Classes this assembly exports with <c>[assembly: PyExport(typeof(T))]</c>, by their
+    /// Python names. They carry no attribute of their own to recognize them by.
+    /// </summary>
+    internal Dictionary<ITypeSymbol, string> ForeignExports { get; } = new(SymbolEqualityComparer.Default);
+
+    /// <summary>
     /// The stub spelling of <paramref name="type"/> as a parameter, or <see langword="null"/>
     /// if a Python value cannot be converted to it.
     /// </summary>
@@ -239,6 +245,11 @@ internal sealed class TypeMapping(string currentModule)
         if (type is not INamedTypeSymbol named)
         {
             return null;
+        }
+
+        if (ForeignExports.TryGetValue(named, out var foreignName))
+        {
+            return foreignName;
         }
 
         if (Naming.HasAttribute(named, "PyDotNet.Exports.PyExportAttribute"))

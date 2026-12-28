@@ -430,6 +430,153 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task ForeignTypes_AreExportedFromTheAssembly()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            using System.Text;
+
+            [assembly: PyExport(typeof(StringBuilder))]
+            [assembly: PyExport(typeof(Queue<string>))]
+            [assembly: PyExport(typeof(Math))]
+            [assembly: PyExport(typeof(System.IO.Stream))]
+
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Factory
+            {
+                public StringBuilder Builder() => new();
+
+                public System.IO.Stream Open() => System.IO.Stream.Null;
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("__all__ = ['Factory', 'Math', 'QueueOfString', 'Stream', 'StringBuilder']");
+
+        // Overloads: the one Python reaches most naturally.
+        await Assert.That(stub).Contains("def append(self, value: str | None) -> StringBuilder: ...");
+        await Assert.That(stub).Contains("def max(val1: float, val2: float) -> float: ...");
+        await Assert.That(stub).Contains("def __str__(self) -> str: ...");
+
+        // A closed generic, named after its type arguments.
+        await Assert.That(stub).Contains("class QueueOfString:");
+        await Assert.That(stub).Contains("def enqueue(self, item: str) -> None: ...");
+
+        // Abstract: exported for the instances .NET returns, never constructed.
+        var stream = stub.Substring(stub.IndexOf("class Stream:", StringComparison.Ordinal));
+        var next = stream.IndexOf("\nclass ", StringComparison.Ordinal);
+        stream = next < 0 ? stream : stream.Substring(0, next);
+        await Assert.That(stream).DoesNotContain("def __init__");
+
+        // Other exported members see them as classes, not handles.
+        await Assert.That(stub).Contains("def builder(self) -> StringBuilder: ...");
+        await Assert.That(stub).Contains("def open(self) -> Stream: ...");
+
+        // What was left out, and which overload was chosen, is reported as information.
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity != DiagnosticSeverity.Info)).IsEmpty();
+        // The number of other overloads depends on the BCL version, so only the choice is checked.
+        await Assert.That(result.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
+            .Contains(m => m.StartsWith("'StringBuilder.Append' is exported as 'Append(string)', and its ", StringComparison.Ordinal));
+        await Assert.That(result.Ids).Contains("PYX011");
+    }
+
+    [Test]
+    public async Task ForeignTypes_NameAndIgnore()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            using System.Text;
+
+            [assembly: PyExport(typeof(StringBuilder), Name = "Builder", Ignore = ["Append(string)", "Clear", ".ctor()"])]
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Builder:");
+        await Assert.That(stub).Contains("def append(self, value: float) -> Builder: ...");
+        await Assert.That(stub).DoesNotContain("def clear(");
+        // With the parameterless constructor ignored, the next by preference: string
+        // ranks above int.
+        await Assert.That(stub).Contains("def __init__(self, value: str | None) -> None: ...");
+    }
+
+    [Test]
+    [Arguments("[assembly: PyExport(typeof(List<>))]", "an open generic class cannot be exported")]
+    [Arguments("[assembly: PyExport(typeof(string))]", "PyDotNet already converts it")]
+    [Arguments("[assembly: PyExport(typeof(List<int>))]", "PyDotNet already converts it")]
+    [Arguments("[assembly: PyExport(typeof(IDisposable))]", "only classes can be exported")]
+    [Arguments("[assembly: PyExport(typeof(System.Text.Rune))]", "only classes can be exported")]
+    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes can be exported")]
+    [Arguments("[assembly: PyExport(typeof(Uri))][assembly: PyExport(typeof(Uri))]", "it is exported more than once")]
+    [Arguments("[assembly: PyExport(typeof(Sample.Owned))]", "it is marked [PyExport] where it is declared")]
+    [Arguments("[assembly: PyExport]", "name the class to export")]
+    [Arguments("[PyExport(typeof(Uri))] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
+    [Arguments("[PyExport(Name = \"X\")] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
+    public async Task ForeignTypes_ThatCannotBeExported_AreErrors(string declaration, string reason)
+    {
+        var result = GeneratorHarness.Run(Usings + declaration + """
+
+            namespace Sample
+            {
+                [PyExport]
+                public sealed class Owned { }
+            }
+            """);
+
+        var errors = result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        await Assert.That(errors.Select(d => d.Id)).IsEquivalentTo(["PYX001"]);
+        await Assert.That(errors[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)).Contains(reason);
+    }
+
+    [Test]
+    public async Task ForeignTypes_PythonNameCollision_IsAnError()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [assembly: PyExport(typeof(Uri))]
+
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Uri { }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id))
+            .IsEquivalentTo(["PYX008"]);
+    }
+
+    [Test]
+    public async Task ForeignTypes_OverloadPreference()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            public static class Overloaded
+            {
+                public static void M(bool b) { }
+                public static void M(int i) { }
+                public static void M(long l) { }
+                public static void M(object o) { }
+                public static void M(string s, int i) { }
+                public static void M(double d) { }
+                public static void M(string s) { }
+                public static void M() { }
+            }
+            """);
+
+        var type = result.Compilation.GetTypeByMetadataName("Sample.Overloaded")!;
+        var order = ForeignExport.ByPreference(type.GetMembers("M").OfType<IMethodSymbol>()).Select(ForeignExport.Signature);
+
+        // Fewest parameters, then string, double, long, int, bool, anything else.
+        await Assert.That(string.Join(" ", order))
+            .IsEqualTo("M() M(string) M(double) M(long) M(int) M(bool) M(object) M(string,int)");
+    }
+
+    [Test]
     public async Task SnakeCase_HandlesAcronymsAndDigits()
     {
         await Assert.That(Naming.ToSnakeCase("AddNumbers")).IsEqualTo("add_numbers");
