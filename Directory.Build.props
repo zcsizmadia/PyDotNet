@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Version>1.4.0</Version>
 
-    <DefaultTargetFrameworks>net8.0;net10.0;net11.0</DefaultTargetFrameworks>
+    <DefaultTargetFrameworks>net10.0;net11.0</DefaultTargetFrameworks>
     <DefaultTargetFramework>net11.0</DefaultTargetFramework>
 
     <Nullable>enable</Nullable>
@@ -32,7 +32,7 @@
   </PropertyGroup>
 
   <!-- Debuggability of published packages.
-       SourceLink ships in the .NET 8+ SDK, so no PackageReference is needed — these
+       SourceLink ships in the .NET SDK, so no PackageReference is needed — these
        properties are what activate it. Symbol packages let consumers step into PyDotNet
        itself, which matters most for a library whose failures surface at the native
        interop boundary, where a stack trace alone rarely explains anything. -->
