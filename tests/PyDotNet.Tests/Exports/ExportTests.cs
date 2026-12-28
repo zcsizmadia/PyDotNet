@@ -612,10 +612,10 @@ public sealed class ExportTests
         Run(nameof(MemoryResults_StayPinnedUntilPythonReleasesThem), """
             import gc
             from pydotnet_tests import Samples
-            assert Samples.outstanding_pins() == 0
+            assert Samples.outstanding_pins('lifetime') == 0
 
-            view = Samples.tracked(1000)
-            assert Samples.outstanding_pins() == 1
+            view = Samples.tracked('lifetime', 1000)
+            assert Samples.outstanding_pins('lifetime') == 1
 
             # .NET holds nothing else: the pin alone keeps the memory valid through a GC.
             Samples.collect_garbage()
@@ -626,18 +626,18 @@ public sealed class ExportTests
             del view
             gc.collect()
             Samples.collect_garbage()
-            assert Samples.outstanding_pins() == 1
+            assert Samples.outstanding_pins('lifetime') == 1
             assert tail.tolist() == list(range(990, 1000))
 
             del tail
             gc.collect()
-            assert Samples.outstanding_pins() == 0, Samples.outstanding_pins
+            assert Samples.outstanding_pins('lifetime') == 0, Samples.outstanding_pins('lifetime')
 
             # A released view refuses access rather than reading unpinned memory.
-            view = Samples.tracked(3)
+            view = Samples.tracked('lifetime', 3)
             view.release()
             gc.collect()
-            assert Samples.outstanding_pins() == 0
+            assert Samples.outstanding_pins('lifetime') == 0
             """);
     }
 
@@ -665,12 +665,12 @@ public sealed class ExportTests
                 assert v.dtype == np.float64 and not v.flags.writeable
 
                 # The array alone keeps the memory pinned.
-                t = np.frombuffer(Samples.tracked(10), dtype=np.int32)
+                t = np.frombuffer(Samples.tracked('numpy', 10), dtype=np.int32)
                 gc.collect()
-                assert Samples.outstanding_pins() == 1 and t.sum() == 45
+                assert Samples.outstanding_pins('numpy') == 1 and t.sum() == 45
                 del t
                 gc.collect()
-                assert Samples.outstanding_pins() == 0
+                assert Samples.outstanding_pins('numpy') == 0
             """);
     }
 
