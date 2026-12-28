@@ -9,6 +9,13 @@ previously published version, and the build fails on an unintended breaking API 
 
 ## [Unreleased]
 
+### Removed
+
+- **.NET 8.** .NET 8 reached end of support on November 10, 2026. Every package now targets
+  `net10.0` and `net11.0`. Applications on .NET 8 or 9 stay on the last release that
+  targeted `net8.0`. This is a breaking change, so the next release is **2.0.0**.
+  ([#182](https://github.com/zcsizmadia/PyDotNet/issues/182))
+
 ### Added
 
 - **Opaque handles for exported members (preview).** A parameter, return value or

@@ -20,17 +20,11 @@ updates:
       microsoft-extensions:
         patterns:
           - "Microsoft.Extensions.*"
-    # Each Microsoft.Extensions major drops the oldest .NET it supported: 11.x no longer
-    # supports net8.0, which the libraries still target, and on Windows net8.0 falls back to
-    # netstandard2.0 assets that throw (EventLog). Stay on the newest major that covers every
-    # target framework; lift this when net8.0 is dropped from DefaultTargetFrameworks.
     ignore:
-      - dependency-name: "Microsoft.Extensions.*"
-        update-types: ["version-update:semver-major"]
       # The source generator must reference the oldest Roslyn it supports: the compiler
-      # refuses an analyzer built against a newer Roslyn than itself (CS9057). 4.8.0 is the
-      # compiler in the .NET 8 SDK, so any bump would break users on older SDKs. Raise it
-      # deliberately, together with the minimum supported SDK, never by Dependabot.
+      # refuses an analyzer built against a newer Roslyn than itself (CS9057). Every bump
+      # shuts out the compilers older than it, so raise it deliberately, never by Dependabot.
+      # 4.8.0 (the .NET 8 SDK's compiler) costs nothing and keeps old tooling working.
       - dependency-name: "Microsoft.CodeAnalysis.CSharp"
 
   - package-ecosystem: "github-actions"
