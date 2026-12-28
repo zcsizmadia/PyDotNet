@@ -59,7 +59,10 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidName, Location.None, module));
         }
 
-        var mapping = new TypeMapping(module);
+        var mapping = new TypeMapping(module)
+        {
+            ArrowAvailable = compilation.GetTypeByMetadataName("PyDotNet.Arrow.PyArrowInterop") is not null,
+        };
         var emitters = new List<TypeEmitter>();
 
         var owned = symbols.IsDefault ? [] : symbols

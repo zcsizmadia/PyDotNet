@@ -430,7 +430,10 @@ internal sealed class TypeEmitter(
         var parameters = Parameters(method, method.IsStatic ? 0 : 1, $"{PythonName}.{name ?? method.Name}()");
         // Memory is lent rather than converted; a result PyDotNet cannot convert crosses as
         // an opaque handle, if one can hold it.
-        var returns = mapping.MemoryReturn(method.ReturnType, out var handle) ?? mapping.MethodReturn(method.ReturnType);
+        var returns = mapping.MemoryReturn(method.ReturnType, out var handle)
+            ?? mapping.ArrowReturn(method.ReturnType, out handle)
+            ?? mapping.MethodReturn(method.ReturnType);
+        WarnIfArrowWithoutPackage(method, TypeMapping.ArrowResultType(method.ReturnType));
         returns ??= mapping.MethodReturnHandle(method.ReturnType, out handle);
 
         if (returns is null)
@@ -453,6 +456,8 @@ internal sealed class TypeEmitter(
             HandleKind.Task or HandleKind.ValueTask => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyHandle?>",
             HandleKind.Memory => "global::PyDotNet.Exports.PyMemoryResult",
             HandleKind.MemoryAsync => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyMemoryResult>",
+            HandleKind.Arrow => "global::PyDotNet.Exports.PyDeferredResult?",
+            HandleKind.ArrowAsync => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyDeferredResult?>",
             _ => returnsVoid ? "void" : method.ReturnType.ToDisplayString(_qualified),
         };
 
@@ -467,6 +472,8 @@ internal sealed class TypeEmitter(
             HandleKind.Task or HandleKind.ValueTask => $"global::PyDotNet.Exports.PyHandle.WrapAsync({call})",
             HandleKind.Memory => $"global::PyDotNet.Exports.PyMemoryResult.Wrap({call})",
             HandleKind.MemoryAsync => $"global::PyDotNet.Exports.PyMemoryResult.WrapAsync({call})",
+            HandleKind.Arrow => $"global::PyDotNet.Arrow.PyArrowInterop.Export({call})",
+            HandleKind.ArrowAsync => $"global::PyDotNet.Arrow.PyArrowInterop.ExportAsync({call})",
             _ => call,
         };
 
@@ -602,6 +609,19 @@ internal sealed class TypeEmitter(
     /// <summary>A property, or an instance field projected as one.</summary>
     private void AddInstanceValue(ISymbol member, ITypeSymbol valueType, bool settable)
     {
+        if (TypeMapping.ArrowType(valueType) is { } arrowValue)
+        {
+            if (mapping.ArrowAvailable)
+            {
+                // A result is handed over and disposed once Python is done with it, which
+                // is not what reading a property should do to the object's own data.
+                Report(Diagnostics.UnsupportedMember, member, Label(member), "Arrow data crosses through methods, not properties");
+                return;
+            }
+
+            WarnIfArrowWithoutPackage(member, arrowValue);
+        }
+
         var name = MemberName(member, Naming.AvoidKeyword(Naming.ToSnakeCase(member.Name)));
         // A value PyDotNet cannot convert crosses as an opaque handle, in both directions.
         var lent = mapping.MemoryReturn(valueType, out var memoryKind) is not null && memoryKind == HandleKind.Memory;
@@ -867,7 +887,29 @@ internal sealed class TypeEmitter(
             // A span is lent the Python buffer itself, for the length of the call.
             var span = isToken ? null : TypeMapping.SpanParameter(parameter.Type);
 
-            var pythonType = isToken ? null : span is null ? mapping.Parameter(parameter.Type) : mapping.SpanStub();
+            // So is Arrow data, through PyDotNet.Arrow.
+            var arrow = isToken ? null : TypeMapping.ArrowType(parameter.Type);
+            if (arrow is not null && !mapping.ArrowAvailable)
+            {
+                WarnIfArrowWithoutPackage(method, arrow);
+                arrow = null;
+            }
+
+            if (arrow is not null && IsAwaitable(method.ReturnType))
+            {
+                Report(
+                    Diagnostics.UnsupportedMember,
+                    method,
+                    Label(method),
+                    "Arrow parameters on async methods are not supported: they are released when the method returns, before its task completes");
+                ok = false;
+                continue;
+            }
+
+            var pythonType = isToken ? null
+                : span is not null ? mapping.SpanStub()
+                : arrow is { } arrowKind ? mapping.ArrowParameterStub(arrowKind) + (AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue ? " | None" : string.Empty)
+                : mapping.Parameter(parameter.Type);
 
             // An argument PyDotNet cannot convert arrives as an opaque handle, if one can
             // hold its type: the wrapper takes it as object and checks the type itself.
@@ -888,7 +930,7 @@ internal sealed class TypeEmitter(
             }
 
             var identifier = Naming.CSharpIdentifier(name);
-            var wrapperType = isHandle ? "object?" : span is not null ? "global::PyDotNet.Types.PyObject?" : typeName;
+            var wrapperType = isHandle ? "object?" : span is not null || arrow is not null ? "global::PyDotNet.Types.PyObject?" : typeName;
             var declaration = wrapperType + " " + identifier;
             if (parameter.HasExplicitDefaultValue)
             {
@@ -912,6 +954,16 @@ internal sealed class TypeEmitter(
                 argument = buffer + (lent.Writable ? ".Span" : ".ReadOnlySpan");
             }
 
+            if (arrow is { } imported)
+            {
+                var data = "__arrow_" + name;
+                var nullable = AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue;
+                setup = $"using var {data} = global::PyDotNet.Arrow.PyArrowInterop." +
+                        $"{(imported == ArrowKind.Stream ? "ImportStream" : "ImportRecordBatch")}({identifier}, " +
+                        $"{PyExportGenerator.Literal($"{owner} argument '{name}'")}, {(nullable ? "true" : "false")});";
+                argument = data + ".Value" + (nullable ? string.Empty : "!");
+            }
+
             string? stub = null;
             if (!isToken)
             {
@@ -930,6 +982,31 @@ internal sealed class TypeEmitter(
     /// </summary>
     private static bool AcceptsNull(ITypeSymbol type) =>
         type.IsReferenceType && type.NullableAnnotation != NullableAnnotation.NotAnnotated;
+
+    /// <summary>Whether <paramref name="type"/> is a <c>Task</c> or <c>ValueTask</c>, of a result or not.</summary>
+    private static bool IsAwaitable(ITypeSymbol type) =>
+        type is INamedTypeSymbol named &&
+        named.ConstructedFrom.ToDisplayString() is
+            "System.Threading.Tasks.Task" or "System.Threading.Tasks.Task<TResult>" or
+            "System.Threading.Tasks.ValueTask" or "System.Threading.Tasks.ValueTask<TResult>";
+
+    /// <summary>
+    /// Warns that Arrow data will cross as a handle because PyDotNet.Arrow is not
+    /// referenced. Not an error: a handle still works, it just is not Arrow data in Python.
+    /// </summary>
+    private void WarnIfArrowWithoutPackage(ISymbol member, ArrowKind? kind)
+    {
+        if (kind is null || mapping.ArrowAvailable)
+        {
+            return;
+        }
+
+        diagnostics.Add(Diagnostic.Create(
+            Diagnostics.ArrowWithoutPackage,
+            foreign?.Location ?? member.Locations.FirstOrDefault(),
+            Label(member),
+            kind == ArrowKind.Stream ? "IArrowArrayStream" : "RecordBatch"));
+    }
 
     /// <summary>
     /// A wrapper's body: an expression, or, where a parameter needs setting up (a buffer

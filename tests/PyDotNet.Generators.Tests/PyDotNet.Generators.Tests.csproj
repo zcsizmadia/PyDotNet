@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj" />
     <!-- Compiled against, so test sources can use the [PyExport] attributes. -->
     <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
+    <ProjectReference Include="../../src/PyDotNet.Arrow/PyDotNet.Arrow.csproj" />
   </ItemGroup>
 
 </Project>

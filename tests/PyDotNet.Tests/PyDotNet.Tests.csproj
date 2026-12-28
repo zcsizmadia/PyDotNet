@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
+    <ProjectReference Include="../../src/PyDotNet.Arrow/PyDotNet.Arrow.csproj" />
     <!-- What a package reference to PyDotNet brings automatically: the [PyExport]
          source generator, which the Exports tests run against. -->
     <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj"

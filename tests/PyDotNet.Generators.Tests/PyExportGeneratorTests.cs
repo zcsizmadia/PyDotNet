@@ -662,6 +662,86 @@ public sealed class PyExportGeneratorTests
         await Assert.That(source).Contains("global::PyDotNet.Exports.PyMemoryResult.WrapAsync(self.LoadAsync())");
     }
 
+    private const string ArrowSample = """
+        using Apache.Arrow;
+        using Apache.Arrow.Ipc;
+
+        namespace Sample;
+
+        [PyExport]
+        public static class Frames
+        {
+            public static RecordBatch Normalize(RecordBatch batch) => batch;
+
+            public static long CountRows(IArrowArrayStream stream) => 0;
+
+            public static RecordBatch? Maybe(RecordBatch? batch = null) => batch;
+
+            public static IArrowArrayStream Open() => null!;
+
+            public static Task<RecordBatch> LoadAsync() => Task.FromResult<RecordBatch>(null!);
+        }
+        """;
+
+    [Test]
+    public async Task ArrowData_IsExchangedThroughPyDotNetArrow()
+    {
+        var result = GeneratorHarness.Run(Usings + ArrowSample, arrow: true);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("from pydotnet import ArrowStream");
+        await Assert.That(stub).Contains("def normalize(batch: ArrowArrayExportable | ArrowStreamExportable) -> ArrowStream: ...");
+        await Assert.That(stub).Contains("def count_rows(stream: ArrowStreamExportable) -> int: ...");
+        await Assert.That(stub).Contains("def maybe(batch: ArrowArrayExportable | ArrowStreamExportable | None = ...) -> ArrowStream | None: ...");
+        await Assert.That(stub).Contains("def open() -> ArrowStream: ...");
+        await Assert.That(stub).Contains("def load_async() -> Awaitable[ArrowStream]: ...");
+
+        var source = result.Source!;
+        await Assert.That(source).Contains(
+            "using var __arrow_batch = global::PyDotNet.Arrow.PyArrowInterop.ImportRecordBatch(batch, \"Frames.normalize() argument 'batch'\", false);");
+        await Assert.That(source).Contains("PyArrowInterop.ImportStream(stream, \"Frames.count_rows() argument 'stream'\", false);");
+        await Assert.That(source).Contains("global::PyDotNet.Arrow.PyArrowInterop.Export(global::Sample.Frames.Normalize(__arrow_batch.Value!))");
+        await Assert.That(source).Contains("global::PyDotNet.Arrow.PyArrowInterop.ExportAsync(global::Sample.Frames.LoadAsync())");
+    }
+
+    [Test]
+    public async Task ArrowData_WithoutPyDotNetArrow_WarnsAndCrossesAsAHandle()
+    {
+        var result = GeneratorHarness.Run(Usings + ArrowSample);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.GeneratorDiagnostics.All(d => d.Id == "PYX013")).IsTrue();
+        await Assert.That(result.GeneratorDiagnostics.Select(d => d.Severity).Distinct()).IsEquivalentTo([DiagnosticSeverity.Warning]);
+        await Assert.That(result.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
+            .Contains("Frames.Normalize(RecordBatch) uses Apache.Arrow's RecordBatch, which crosses to Python as an opaque handle. " +
+                      "Reference the PyDotNet.Arrow package to exchange it as Arrow data, without copying.");
+        await Assert.That(result.Stub!).Contains("Handle[Literal['Apache.Arrow.RecordBatch']]");
+    }
+
+    [Test]
+    [Arguments("public static Task<int> M(RecordBatch batch) => Task.FromResult(0);", "async methods")]
+    [Arguments("public RecordBatch Batch { get; } = null!;", "not properties")]
+    public async Task ArrowData_WhereItCannotBeLent_IsReported(string member, string reason)
+    {
+        var result = GeneratorHarness.Run(Usings + $$"""
+            using Apache.Arrow;
+
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Holder
+            {
+                {{member}}
+            }
+            """, arrow: true);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX003"]);
+        await Assert.That(result.GeneratorDiagnostics[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)).Contains(reason);
+    }
+
     [Test]
     public async Task SnakeCase_HandlesAcronymsAndDigits()
     {

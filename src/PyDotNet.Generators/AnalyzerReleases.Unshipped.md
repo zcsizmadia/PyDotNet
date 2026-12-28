@@ -17,3 +17,4 @@ PYX009 | PyDotNet.Exports | Error | Invalid Python name
 PYX010 | PyDotNet.Exports | Error | Too many parameters
 PYX011 | PyDotNet.Exports | Info | Member of an exported type left out
 PYX012 | PyDotNet.Exports | Info | Overload chosen
+PYX013 | PyDotNet.Exports | Warning | Arrow data without PyDotNet.Arrow
