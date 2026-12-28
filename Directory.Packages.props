@@ -27,6 +27,8 @@
     <!-- The [PyExport] source generator. Deliberately old: a generator only loads in a
          compiler at least as new as the Roslyn it was built against, and 4.8 is the
          .NET 8 SDK's. -->
+    <!-- Deliberately old: the generator loads only in compilers at least this new (CS9057).
+         4.8.0 is the .NET 8 SDK's compiler. Dependabot ignores it; see dependabot.yml. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
   </ItemGroup>
   <ItemGroup>
