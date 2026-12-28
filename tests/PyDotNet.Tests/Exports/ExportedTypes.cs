@@ -101,3 +101,37 @@ public sealed class ExportedToken
 
     public static ExportedToken Create() => new();
 }
+
+/// <summary>Deliberately not exported: crosses to Python as an opaque handle.</summary>
+public sealed class Secret(string value)
+{
+    public string Value { get; } = value;
+}
+
+/// <summary>Hands out and takes back <see cref="Secret"/> handles.</summary>
+[PyExport]
+public static class Vault
+{
+    public static Secret Seal(string value) => new(value);
+
+    public static string Open(Secret secret) => secret.Value;
+
+    public static string OpenOrDefault(Secret? secret = null) => secret?.Value ?? "nothing";
+
+    public static async Task<Secret> SealLaterAsync(string value)
+    {
+        await Task.Yield();
+        return new Secret(value);
+    }
+
+    public static bool Same(Secret first, Secret second) => ReferenceEquals(first, second);
+
+    public static Uri Address(string text) => new(text);
+}
+
+/// <summary>Holds a handle in a property.</summary>
+[PyExport]
+public sealed class Locker
+{
+    public Secret? Contents { get; set; }
+}

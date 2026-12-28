@@ -87,7 +87,8 @@ Parameter and return types are the ones PyDotNet already converts:
 - `Nullable<T>`;
 - `PyObject` and `object`;
 - `Task` and `ValueTask`;
-- other exported classes.
+- other exported classes;
+- anything else, as an opaque handle (below).
 
 An exported instance returned to Python is wrapped in its Python class. Passed back, it
 is the same .NET object again.
@@ -104,8 +105,8 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 | PYX001 | Structs, interfaces, abstract, generic or nested classes |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
-| PYX004 | A parameter type PyDotNet cannot convert from Python |
-| PYX005 | A return or property type it cannot convert to Python |
+| PYX004 | A parameter type that neither converts nor fits in a handle |
+| PYX005 | A return or property type that neither converts nor fits in a handle |
 | PYX006 | `ref`, `out` and `in` parameters |
 | PYX007 | Generic methods |
 | PYX008 | Two members with the same Python name, such as overloads |
@@ -119,8 +120,55 @@ Not covered yet:
 
 - inherited members (only members the class declares are projected);
 - subclassing an exported class from Python;
-- values whose type is not exported (opaque handles, Phase 2b);
 - types you do not own (Phase 2c).
+
+## Opaque handles
+
+A parameter, return value or property whose type is neither exported nor converted
+crosses as a `pydotnet.Handle`. This covers an `HttpClient`, a `Stream`, or one of your
+own classes that you have not exported. Python can hold the handle and pass it back,
+but cannot look inside it:
+
+```csharp
+public sealed record Snapshot(double Total, int Operations);   // not exported
+
+[PyExport]
+public sealed class Calculator
+{
+    public Snapshot Save() => new(Total, Operations);
+    public void Restore(Snapshot snapshot) => (Total, Operations) = (snapshot.Total, snapshot.Operations);
+    // ...
+}
+```
+
+```python
+saved = calc.save()        # <pydotnet.Handle Calc.Snapshot>
+calc.add(10)
+calc.restore(saved)        # the same .NET object again
+```
+
+- **Equality:** `==` and `hash()` follow the object's `Equals` and `GetHashCode`, so a
+  record compares by value. `repr()` names the .NET type.
+- **Errors:** passing the wrong kind of value raises `TypeError`, naming the argument and
+  the .NET type it expects.
+- **`None`:** accepted only where the parameter is nullable (`Snapshot?`) or defaults to
+  `null`.
+- **Tasks:** `Task<T>` and `ValueTask<T>` results become handles when awaited.
+- **Construction:** Python cannot create a handle, or subclass `Handle`.
+
+**What a handle cannot hold.** These stay build errors:
+
+- primitives and enums, for which Python has a number;
+- by-ref-like types such as `Span<T>`, and pointers;
+- an unconvertible type inside a collection, array, tuple or `Nullable<T>`, such as
+  `List<Snapshot>`.
+
+**In the stub,** a handle is written with its .NET type, so a type checker tells handles
+of different types apart:
+
+```python
+def save(self) -> Handle[Literal['Calc.Snapshot']]: ...
+```
 
 ## Type stubs
 

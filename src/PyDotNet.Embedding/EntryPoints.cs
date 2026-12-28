@@ -46,6 +46,7 @@ public static unsafe class EntryPoints
         try
         {
             PyRuntime.AttachToHost(pythonHandle);
+            PyExportRuntime.Prepare();
             return 0;
         }
         catch (Exception ex)

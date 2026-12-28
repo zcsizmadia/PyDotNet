@@ -148,6 +148,42 @@ class CalculatorTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class HandleTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.Calculator = pydotnet.load(LIBRARY).Calculator
+
+    def test_unexported_values_cross_as_handles(self):
+        calc = self.Calculator(5)
+        saved = calc.save()
+        self.assertIsInstance(saved, pydotnet.Handle)
+        self.assertEqual(repr(saved), "<pydotnet.Handle PyDotNet.Hosting.TestLibrary.Snapshot>")
+
+        calc.add(10)
+        calc.restore(saved)
+        self.assertEqual(calc.total, 5)
+
+    def test_handles_compare_by_dotnet_equality(self):
+        # Snapshot is a record, so two saves of the same state are equal.
+        calc = self.Calculator(1)
+        self.assertEqual(calc.save(), calc.save())
+        self.assertEqual(hash(calc.save()), hash(calc.save()))
+        self.assertNotEqual(calc.save(), self.Calculator(2).save())
+
+    def test_wrong_argument_is_a_type_error(self):
+        calc = self.Calculator()
+        for wrong in (None, 1.5, calc):
+            with self.assertRaises(TypeError) as caught:
+                calc.restore(wrong)
+            self.assertIn("PyDotNet.Hosting.TestLibrary.Snapshot", str(caught.exception))
+
+    def test_handle_cannot_be_created_from_python(self):
+        with self.assertRaises(TypeError):
+            pydotnet.Handle()
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
 
     def test_stub_is_the_generated_one(self):
@@ -156,6 +192,8 @@ class StubTests(unittest.TestCase):
         self.assertIn("class Calculator:", text)
         self.assertIn("def add(self, value: float) -> float:", text)
         self.assertIn("def add_slowly_async(self, value: float, delay_milliseconds: int) -> Awaitable[float]: ...", text)
+        self.assertIn("from pydotnet import Handle", text)
+        self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):
         with tempfile.TemporaryDirectory() as directory:

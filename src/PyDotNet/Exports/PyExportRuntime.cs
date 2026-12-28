@@ -66,6 +66,24 @@ internal static unsafe class PyExportRuntime
             def __repr__(self):
                 return f"<{type(self).__module__}.{type(self).__qualname__} object>"
 
+        class Handle(ClrObject, _pydotnet_export=True):
+            '''A .NET object passed to Python without a Python projection.
+
+            Hold it, and pass it back to the .NET method that expects it; it is the same
+            object again. Its contents are not visible from Python. In a stub, a handle to a
+            given .NET type is written Handle[Literal['Namespace.Type']].
+            '''
+
+            __slots__ = ()
+
+            def __class_getitem__(cls, item):
+                return _types.GenericAlias(cls, item)
+
+            def __repr__(self):
+                return f"<pydotnet.Handle {_type_name(self)}>"
+
+        Handle.__module__ = 'pydotnet'
+
         def _wrap(cls, handle):
             obj = object.__new__(cls)
             obj._pydotnet_handle = handle
@@ -160,6 +178,7 @@ internal static unsafe class PyExportRuntime
     private static readonly ConcurrentDictionary<Type, IntPtr> _classes = new();
     private static readonly HashSet<string> _installed = new(StringComparer.Ordinal);
     private static IntPtr _baseClass;
+    private static IntPtr _handleClass;
     private static IntPtr _wrap;
 
     // The helper's equality, hashing and installation entry points, kept alive with it.
@@ -208,6 +227,24 @@ internal static unsafe class PyExportRuntime
         }
 
         return module.Name;
+    }
+
+    /// <summary>
+    /// Defines the helper module, and with it <c>pydotnet.Handle</c>, before any module is
+    /// loaded. Called when a Python host attaches, so that the package can import it.
+    /// </summary>
+    internal static void Prepare()
+    {
+        using var gil = new GilScope();
+        EnterHoldingGil();
+        try
+        {
+            EnsureHelper();
+        }
+        finally
+        {
+            Monitor.Exit(_sync);
+        }
     }
 
     /// <summary>The <c>.pyi</c> stub of the module <paramref name="assembly"/> exports.</summary>
@@ -367,8 +404,10 @@ internal static unsafe class PyExportRuntime
 
         SetHelper(module, "_equals", new Func<object?, object?, bool>(static (a, b) => Equals(a, b)));
         SetHelper(module, "_hash", new Func<object?, int>(static a => a?.GetHashCode() ?? 0));
+        SetHelper(module, "_type_name", new Func<object?, string>(static a => a?.GetType().FullName ?? "None"));
 
         _wrap = GetAttribute(module, "_wrap");
+        _handleClass = GetAttribute(module, "Handle");
         _baseClass = GetAttribute(module, "ClrObject");
     }
 
@@ -479,6 +518,28 @@ internal static unsafe class PyExportRuntime
             throw new PyInteropException($"Cannot convert .NET type '{type.FullName}' to Python.");
         }
 
+        return Wrap(cls, value);
+    }
+
+    /// <summary>
+    /// Wraps <paramref name="value"/> as an opaque <c>pydotnet.Handle</c>. Returns a new
+    /// reference. The caller holds the GIL.
+    /// </summary>
+    internal static IntPtr ToHandle(object value)
+    {
+        var cls = _handleClass;
+        if (cls == IntPtr.Zero)
+        {
+            throw new PyInteropException(
+                "pydotnet.Handle is not defined in this interpreter: no exported module has been loaded.");
+        }
+
+        return Wrap(cls, value);
+    }
+
+    private static IntPtr Wrap(IntPtr cls, object value)
+    {
+        var type = value.GetType();
         var handle = GCHandle.Alloc(value);
         var capsule = NativeMethods.PyCapsule_NewRaw(
             GCHandle.ToIntPtr(handle),
@@ -645,6 +706,12 @@ internal static unsafe class PyExportRuntime
             {
                 NativeMethods.Py_DecRef(_wrap);
                 _wrap = IntPtr.Zero;
+            }
+
+            if (_handleClass != IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(_handleClass);
+                _handleClass = IntPtr.Zero;
             }
 
             if (_baseClass != IntPtr.Zero)

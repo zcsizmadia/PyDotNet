@@ -35,5 +35,13 @@ public sealed class Calculator(double start = 0)
 
     public static string Version() => typeof(Calculator).Assembly.GetName().Version?.ToString() ?? "?";
 
+    /// <summary>Captures the total, to be restored later.</summary>
+    public Snapshot Save() => new(Total, Operations);
+
+    public void Restore(Snapshot snapshot) => (Total, Operations) = (snapshot.Total, snapshot.Operations);
+
     public override string ToString() => $"Calculator(total={Total})";
 }
+
+/// <summary>Not exported: reaches Python as an opaque handle.</summary>
+public sealed record Snapshot(double Total, int Operations);

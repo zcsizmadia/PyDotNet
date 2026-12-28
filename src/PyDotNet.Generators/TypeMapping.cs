@@ -58,6 +58,109 @@ internal sealed class TypeMapping(string currentModule)
         return Return(type);
     }
 
+    /// <summary>
+    /// The stub spelling of a method's return type when it crosses as a handle: the type
+    /// itself, or the result of a <c>Task&lt;T&gt;</c> or <c>ValueTask&lt;T&gt;</c>. Null if
+    /// a handle cannot hold it either.
+    /// </summary>
+    internal string? MethodReturnHandle(ITypeSymbol type, out HandleKind kind)
+    {
+        kind = HandleKind.None;
+
+        if (type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic &&
+            IsTaskLike(generic.ConstructedFrom))
+        {
+            var result = Handle(generic.TypeArguments[0]);
+            if (result is null)
+            {
+                return null;
+            }
+
+            kind = generic.ConstructedFrom.Name == "Task" ? HandleKind.Task : HandleKind.ValueTask;
+            Imports.Add("from collections.abc import Awaitable");
+            return $"Awaitable[{result}]";
+        }
+
+        var handle = Handle(type);
+        if (handle is not null)
+        {
+            kind = HandleKind.Direct;
+        }
+
+        return handle;
+    }
+
+    /// <summary>
+    /// The stub spelling of a handle to <paramref name="type"/>, or <see langword="null"/>
+    /// if a handle cannot hold it.
+    /// </summary>
+    internal string? Handle(ITypeSymbol type)
+    {
+        var bare = type.WithNullableAnnotation(NullableAnnotation.None);
+        if (!CanBeHandle(bare))
+        {
+            return null;
+        }
+
+        Imports.Add("from typing import Literal");
+        Imports.Add("from pydotnet import Handle");
+
+        var spelled = $"Handle[Literal['{bare.ToDisplayString()}']]";
+        return type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated
+            ? spelled + " | None"
+            : spelled;
+    }
+
+    /// <summary>
+    /// Whether a handle can hold a <paramref name="type"/>. Not a by-ref-like type, which
+    /// cannot be boxed; not a pointer or an open type parameter; and not a shape the
+    /// converter recognizes, such as a collection, tuple, nullable or task, whose
+    /// unsupported element is the real problem and is reported as such. Nor a primitive or
+    /// an enum: Python has a number for those, and a handle it cannot make would turn a
+    /// missing conversion into an unusable parameter instead of a build error.
+    /// </summary>
+    internal static bool CanBeHandle(ITypeSymbol type)
+    {
+        if (type.IsRefLikeType || type is not INamedTypeSymbol named)
+        {
+            return false;
+        }
+
+        if (named.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Interface or TypeKind.Delegate))
+        {
+            return false;
+        }
+
+        // Value types with a special type are the primitives (and IntPtr); reference ones
+        // such as IDisposable are ordinary interfaces a handle holds well.
+        if ((named.IsValueType && named.SpecialType != SpecialType.None) || named.SpecialType == SpecialType.System_Void ||
+            named.IsTupleType || ContainsTypeParameter(named))
+        {
+            return false;
+        }
+
+        return !_shapes.Contains(named.ConstructedFrom.ToDisplayString()) && !IsTaskLike(named.ConstructedFrom);
+    }
+
+    private static readonly HashSet<string> _shapes = new(StringComparer.Ordinal)
+    {
+        "System.Nullable<T>",
+        "System.ReadOnlyMemory<T>",
+        "System.Collections.Generic.List<T>",
+        "System.Collections.Generic.IList<T>",
+        "System.Collections.Generic.ICollection<T>",
+        "System.Collections.Generic.IEnumerable<T>",
+        "System.Collections.Generic.IReadOnlyList<T>",
+        "System.Collections.Generic.IReadOnlyCollection<T>",
+        "System.Collections.Generic.Dictionary<TKey, TValue>",
+        "System.Collections.Generic.IDictionary<TKey, TValue>",
+    };
+
+    private static bool ContainsTypeParameter(INamedTypeSymbol type) =>
+        type.TypeArguments.Any(argument =>
+            argument is ITypeParameterSymbol ||
+            (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested)));
+
     private static bool IsTaskLike(INamedTypeSymbol type)
     {
         var name = type.ToDisplayString();
@@ -239,4 +342,20 @@ internal sealed class TypeMapping(string currentModule)
 
         return false;
     }
+}
+
+/// <summary>How a value crossing as a handle is wrapped on its way to Python.</summary>
+internal enum HandleKind
+{
+    /// <summary>Not a handle.</summary>
+    None,
+
+    /// <summary>The value itself.</summary>
+    Direct,
+
+    /// <summary>The result of a <c>Task&lt;T&gt;</c>.</summary>
+    Task,
+
+    /// <summary>The result of a <c>ValueTask&lt;T&gt;</c>.</summary>
+    ValueTask,
 }

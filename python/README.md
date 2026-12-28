@@ -16,7 +16,10 @@ calc.Calculator(10).add(5)
 ```
 
 `load()` returns the Python module the assembly exports, and the module is importable by
-name afterwards. `python -m pydotnet stubgen Calc.dll -o typings/` writes the module's
+name afterwards. A value whose .NET type is neither exported nor converted arrives as a
+`pydotnet.Handle` (Phase 2b,
+[#177](https://github.com/zcsizmadia/PyDotNet/issues/177)). Python can pass it back to
+.NET but not look inside it. `python -m pydotnet stubgen Calc.dll -o typings/` writes the module's
 `.pyi` stub, which the source generator produced when the assembly was built. See
 [Exporting C# classes to Python](../docs/exports.md).
 
