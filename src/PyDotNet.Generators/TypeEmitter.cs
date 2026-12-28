@@ -216,8 +216,12 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         }
 
         var name = MemberName(method, Naming.AvoidKeyword(Naming.ToSnakeCase(method.Name)));
-        var parameters = Parameters(method, method.IsStatic ? 0 : 1);
+        var parameters = Parameters(method, method.IsStatic ? 0 : 1, $"{PythonName}.{name ?? method.Name}()");
         var returns = mapping.MethodReturn(method.ReturnType);
+
+        // A result PyDotNet cannot convert crosses as an opaque handle, if one can hold it.
+        var handle = HandleKind.None;
+        returns ??= mapping.MethodReturnHandle(method.ReturnType, out handle);
 
         if (returns is null)
         {
@@ -231,8 +235,26 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
 
         var wrapper = NextWrapper();
         var returnsVoid = method.ReturnsVoid;
-        var returnType = returnsVoid ? "void" : method.ReturnType.ToDisplayString(_qualified);
         var receiver = method.IsStatic ? TypeName : "self";
+
+        var returnType = handle switch
+        {
+            HandleKind.Direct => "global::PyDotNet.Exports.PyHandle?",
+            HandleKind.Task or HandleKind.ValueTask => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyHandle?>",
+            _ => returnsVoid ? "void" : method.ReturnType.ToDisplayString(_qualified),
+        };
+
+        var call = new StringBuilder()
+            .Append(receiver).Append('.').Append(Naming.CSharpIdentifier(method.Name))
+            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Argument))).Append(')')
+            .ToString();
+
+        var body = handle switch
+        {
+            HandleKind.Direct => $"global::PyDotNet.Exports.PyHandle.Wrap({call})",
+            HandleKind.Task or HandleKind.ValueTask => $"global::PyDotNet.Exports.PyHandle.WrapAsync({call})",
+            _ => call,
+        };
 
         var signature = new List<string>();
         var delegateTypes = new List<string>();
@@ -248,8 +270,7 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         _wrappers
             .Append("\n        private static ").Append(returnType).Append(' ').Append(wrapper)
             .Append('(').Append(string.Join(", ", signature)).Append(") =>\n")
-            .Append("            ").Append(receiver).Append('.').Append(Naming.CSharpIdentifier(method.Name))
-            .Append('(').Append(string.Join(", ", parameters.Select(p => p.Argument))).Append(");\n");
+            .Append("            ").Append(body).Append(";\n");
 
         var factory = method.IsStatic ? "StaticMethod" : "Method";
         var doc = DocComments.Summary(method);
@@ -368,8 +389,16 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
     private void AddInstanceValue(ISymbol member, ITypeSymbol valueType, bool settable)
     {
         var name = MemberName(member, Naming.AvoidKeyword(Naming.ToSnakeCase(member.Name)));
+        // A value PyDotNet cannot convert crosses as an opaque handle, in both directions.
         var getType = mapping.Return(valueType);
         var setType = settable ? mapping.Parameter(valueType) : null;
+        var getHandle = getType is null;
+        var setHandle = settable && setType is null;
+        getType ??= mapping.Handle(valueType);
+        if (setHandle)
+        {
+            setType = mapping.Handle(valueType);
+        }
 
         if (getType is null)
         {
@@ -388,22 +417,30 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         var valueTypeName = valueType.ToDisplayString(_qualified);
         var memberName = Naming.CSharpIdentifier(member.Name);
 
+        var getterType = getHandle ? "global::PyDotNet.Exports.PyHandle?" : valueTypeName;
+        var getterBody = getHandle ? $"global::PyDotNet.Exports.PyHandle.Wrap(self.{memberName})" : $"self.{memberName}";
+
         var getter = NextWrapper();
         _wrappers
-            .Append("\n        private static ").Append(valueTypeName).Append(' ').Append(getter)
+            .Append("\n        private static ").Append(getterType).Append(' ').Append(getter)
             .Append('(').Append(TypeName).Append(" self) =>\n")
-            .Append("            self.").Append(memberName).Append(";\n");
+            .Append("            ").Append(getterBody).Append(";\n");
 
         var setterExpression = "null";
         if (settable)
         {
+            var setterType = setHandle ? "object?" : valueTypeName;
+            var assigned = setHandle
+                ? $"global::PyDotNet.Exports.PyHandle.Unwrap<{valueTypeName}>(value, \"{PythonName}.{name} value\", {(AcceptsNull(valueType) ? "true" : "false")})"
+                : "value";
+
             var setter = NextWrapper();
             _wrappers
                 .Append("\n        private static void ").Append(setter)
-                .Append('(').Append(TypeName).Append(" self, ").Append(valueTypeName).Append(" value) =>\n")
-                .Append("            self.").Append(memberName).Append(" = value;\n");
+                .Append('(').Append(TypeName).Append(" self, ").Append(setterType).Append(" value) =>\n")
+                .Append("            self.").Append(memberName).Append(" = ").Append(assigned).Append(";\n");
 
-            setterExpression = $"new global::System.Action<{TypeName}, {valueTypeName}>({setter})";
+            setterExpression = $"new global::System.Action<{TypeName}, {setterType}>({setter})";
         }
 
         var doc = DocComments.Summary(member);
@@ -411,7 +448,7 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
         _members
             .Append("                            global::PyDotNet.Exports.PyExportedMember.Property(")
             .Append(PyExportGenerator.Literal(name)).Append(", ")
-            .Append("new global::System.Func<").Append(TypeName).Append(", ").Append(valueTypeName).Append(">(").Append(getter).Append("), ")
+            .Append("new global::System.Func<").Append(TypeName).Append(", ").Append(getterType).Append(">(").Append(getter).Append("), ")
             .Append(setterExpression).Append(", ")
             .Append(PyExportGenerator.Literal(doc)).Append("),\n");
 
@@ -481,7 +518,7 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
             return;
         }
 
-        var parameters = Parameters(constructor, 0);
+        var parameters = Parameters(constructor, 0, $"{PythonName}()");
         if (parameters is null)
         {
             return;
@@ -555,7 +592,8 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
     /// </summary>
     /// <param name="method">The method or constructor.</param>
     /// <param name="leading">Parameters the wrapper adds first: one for the instance.</param>
-    private List<Parameter>? Parameters(IMethodSymbol method, int leading)
+    /// <param name="owner">Names the callable in errors, such as <c>Calculator.add()</c>.</param>
+    private List<Parameter>? Parameters(IMethodSymbol method, int leading, string owner)
     {
         if (method.Parameters.Length + leading > MaxDelegateParameters)
         {
@@ -592,6 +630,11 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
             }
 
             var pythonType = isToken ? null : mapping.Parameter(parameter.Type);
+
+            // An argument PyDotNet cannot convert arrives as an opaque handle, if one can
+            // hold its type: the wrapper takes it as object and checks the type itself.
+            var isHandle = !isToken && pythonType is null && (pythonType = mapping.Handle(parameter.Type)) is not null;
+
             if (!isToken && pythonType is null)
             {
                 Report(Diagnostics.UnsupportedParameterType, method, Label(method), parameter.Name, parameter.Type.ToDisplayString());
@@ -607,11 +650,18 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
             }
 
             var identifier = Naming.CSharpIdentifier(name);
-            var declaration = typeName + " " + identifier;
+            var declaration = (isHandle ? "object?" : typeName) + " " + identifier;
             if (parameter.HasExplicitDefaultValue)
             {
-                declaration += " = " + DefaultValue(parameter);
+                // A handle's type has no constant default other than null.
+                declaration += " = " + (isHandle ? "null" : DefaultValue(parameter));
             }
+
+            var argument = isHandle
+                ? $"global::PyDotNet.Exports.PyHandle.Unwrap<{typeName}>({identifier}, " +
+                  $"{PyExportGenerator.Literal($"{owner} argument '{name}'")}, " +
+                  $"{(AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue ? "true" : "false")})"
+                : identifier;
 
             string? stub = null;
             if (!isToken)
@@ -619,11 +669,18 @@ internal sealed class TypeEmitter(INamedTypeSymbol type, int index, TypeMapping 
                 stub = $"{name}: {pythonType}" + (parameter.HasExplicitDefaultValue ? " = ..." : string.Empty);
             }
 
-            result.Add(new Parameter(declaration, typeName, identifier, stub));
+            result.Add(new Parameter(declaration, isHandle ? "object?" : typeName, argument, stub));
         }
 
         return ok ? result : null;
     }
+
+    /// <summary>
+    /// Whether <c>None</c> may stand for a <paramref name="type"/>: a reference type
+    /// annotated nullable, or one compiled without nullable annotations at all.
+    /// </summary>
+    private static bool AcceptsNull(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation != NullableAnnotation.NotAnnotated;
 
     private static string DefaultValue(IParameterSymbol parameter)
     {

@@ -11,6 +11,17 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Opaque handles for exported members (preview).** A parameter, return value or
+  property of an exported class whose type is neither exported nor converted now crosses
+  to Python as a `pydotnet.Handle`, instead of failing the build:
+  - Python can hold it and pass it back, and it arrives as the same .NET object;
+  - the wrong value raises `TypeError` naming the expected type;
+  - stubs write it as `Handle[Literal['Namespace.Type']]`.
+
+  Primitives, enums, by-ref-like types, and unconvertible types inside a collection are
+  still build errors. See [Exporting C# classes to Python](docs/exports.md#opaque-handles).
+  ([#177](https://github.com/zcsizmadia/PyDotNet/issues/177))
+
 - **Exporting C# classes to Python (preview).** Mark a class with `[PyExport]` and the
   source generator, which now ships inside the PyDotNet package, projects it at build
   time:

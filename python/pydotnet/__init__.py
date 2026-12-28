@@ -6,6 +6,8 @@ is reached through ctypes, nethost and hostfxr, with no compiler and no dependen
 
 C# classes marked [PyExport] are loaded with load(), which returns the Python module the
 assembly exports (Phase 2a, #175). The module is also importable by name afterwards.
+A value whose .NET type is neither exported nor converted arrives as a Handle, which
+Python can hold and pass back but not look inside (Phase 2b, #177).
 
 The managed files (PyDotNet.Embedding.dll, its runtimeconfig.json, nethost) are found in
 the directory named by the PYDOTNET_EMBEDDING_DIR environment variable, or in a _runtime
@@ -19,7 +21,7 @@ import os
 import sys
 import threading
 
-__all__ = ["evaluate", "load", "runtime_directory", "stub"]
+__all__ = ["Handle", "evaluate", "load", "runtime_directory", "stub"]
 
 _ASSEMBLY = "PyDotNet.Embedding"
 _TYPE = f"PyDotNet.Embedding.EntryPoints, {_ASSEMBLY}"
@@ -261,3 +263,6 @@ def _retain(expression, abandoned=0):
 
 
 _start()
+
+# Defined by PyDotNet in the interpreter when it attaches.
+from _pydotnet_exports import Handle  # noqa: E402

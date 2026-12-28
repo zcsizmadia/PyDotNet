@@ -44,7 +44,7 @@ public sealed class ExportTests
 
         Run(nameof(Install_IsIdempotent) + "_again", """
             import pydotnet_tests
-            assert sorted(pydotnet_tests.__all__) == ['ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken'], pydotnet_tests.__all__
+            assert sorted(pydotnet_tests.__all__) == ['ExportedCounter', 'ExportedMath', 'ExportedPoint', 'ExportedToken', 'Locker', 'Vault'], pydotnet_tests.__all__
             """);
     }
 
@@ -322,6 +322,93 @@ public sealed class ExportTests
 
         await Assert.That(value.As<int>()).IsEqualTo(9);
         await Assert.That(counter.As<ExportedCounter>().Value).IsEqualTo(9);
+    }
+
+    [Test]
+    public async Task Handles_RoundTripToTheSameObject()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Handles_RoundTripToTheSameObject), """
+            from _pydotnet_exports import Handle
+            from pydotnet_tests import Vault
+            secret = Vault.seal('s3')
+            assert type(secret) is Handle, type(secret)
+            assert Vault.open(secret) == 's3'
+            assert Vault.same(secret, secret) and not Vault.same(secret, Vault.seal('s3'))
+            assert repr(secret) == '<pydotnet.Handle PyDotNet.Tests.Exports.Secret>', repr(secret)
+            assert secret == secret and secret != Vault.seal('s3') and hash(secret) == hash(secret)
+            assert Vault.address('https://example.org/').__class__ is Handle
+            """);
+    }
+
+    [Test]
+    public async Task Handles_WrongTypeIsATypeError_AndNoneIsNull()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Handles_WrongTypeIsATypeError_AndNoneIsNull), """
+            from pydotnet_tests import Vault, ExportedCounter
+            for wrong in (None, 42, 'text', Vault.address('https://example.org/'), ExportedCounter()):
+                try:
+                    Vault.open(wrong)
+                except TypeError as e:
+                    assert "Vault.open() argument 'secret'" in str(e), str(e)
+                    assert 'PyDotNet.Tests.Exports.Secret' in str(e), str(e)
+                else:
+                    raise AssertionError(f'expected TypeError for {wrong!r}')
+            assert Vault.open_or_default() == 'nothing'
+            assert Vault.open_or_default(None) == 'nothing'
+            assert Vault.open_or_default(Vault.seal('x')) == 'x'
+            """);
+    }
+
+    [Test]
+    public async Task Handles_FromAsyncMethodsAndProperties()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Handles_FromAsyncMethodsAndProperties), """
+            import asyncio
+            from _pydotnet_exports import Handle
+            from pydotnet_tests import Locker, Vault
+            async def seal():
+                return await Vault.seal_later_async('later')
+            secret = asyncio.run(seal())
+            assert type(secret) is Handle and Vault.open(secret) == 'later'
+            locker = Locker()
+            assert locker.contents is None
+            locker.contents = secret
+            assert Vault.same(locker.contents, secret)
+            locker.contents = None
+            assert locker.contents is None
+            try:
+                locker.contents = 'not a secret'
+            except TypeError as e:
+                assert 'Locker.contents value' in str(e), str(e)
+            else:
+                raise AssertionError('expected TypeError')
+            """);
+    }
+
+    [Test]
+    public async Task Handles_CannotBeCreatedOrSubclassed_AndAreSubscriptable()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        Run(nameof(Handles_CannotBeCreatedOrSubclassed_AndAreSubscriptable), """
+            from typing import Literal
+            from _pydotnet_exports import Handle
+            for attempt in (lambda: Handle(), lambda: type('Sub', (Handle,), {})):
+                try:
+                    attempt()
+                except TypeError:
+                    pass
+                else:
+                    raise AssertionError('expected TypeError')
+            alias = Handle[Literal['System.Uri']]
+            assert alias.__origin__ is Handle
+            """);
     }
 
     [Test]

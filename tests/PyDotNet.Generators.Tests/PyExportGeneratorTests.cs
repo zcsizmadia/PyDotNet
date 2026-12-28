@@ -355,6 +355,81 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task UnconvertibleTypes_CrossAsHandles()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            public sealed class Connection { }
+
+            public struct Ticket { }
+
+            [PyExport]
+            public sealed class Client(Connection connection)
+            {
+                public Connection Connection { get; set; } = connection;
+
+                public Connection? Previous { get; }
+
+                public static Connection Open(string name) => new();
+
+                public Task<Connection> OpenAsync() => Task.FromResult(new Connection());
+
+                public ValueTask<Ticket> TicketAsync() => default;
+
+                public bool Same(Connection other, Connection? maybe = null) => ReferenceEquals(other, maybe);
+
+                public IDisposable Lease() => null!;
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("from pydotnet import Handle");
+        await Assert.That(stub).Contains("from typing import Literal");
+        await Assert.That(stub).Contains("def __init__(self, connection: Handle[Literal['Sample.Connection']]) -> None: ...");
+        await Assert.That(stub).Contains("def connection(self) -> Handle[Literal['Sample.Connection']]: ...");
+        await Assert.That(stub).Contains("def connection(self, value: Handle[Literal['Sample.Connection']]) -> None: ...");
+        await Assert.That(stub).Contains("def previous(self) -> Handle[Literal['Sample.Connection']] | None: ...");
+        await Assert.That(stub).Contains("def open(name: str) -> Handle[Literal['Sample.Connection']]: ...");
+        await Assert.That(stub).Contains("def open_async(self) -> Awaitable[Handle[Literal['Sample.Connection']]]: ...");
+        await Assert.That(stub).Contains("def ticket_async(self) -> Awaitable[Handle[Literal['Sample.Ticket']]]: ...");
+        await Assert.That(stub).Contains("def same(self, other: Handle[Literal['Sample.Connection']], maybe: Handle[Literal['Sample.Connection']] | None = ...) -> bool: ...");
+        await Assert.That(stub).Contains("def lease(self) -> Handle[Literal['System.IDisposable']]: ...");
+
+        await Assert.That(result.Source).Contains("global::PyDotNet.Exports.PyHandle.Unwrap<global::Sample.Connection>(other, \"Client.same() argument 'other'\", false)");
+        await Assert.That(result.Source).Contains("global::PyDotNet.Exports.PyHandle.Unwrap<global::Sample.Connection?>(maybe, \"Client.same() argument 'maybe'\", true)");
+    }
+
+    [Test]
+    [Arguments("public void M(Span<int> s) { }", "PYX004")]
+    [Arguments("public void M(ReadOnlySpan<byte> s) { }", "PYX004")]
+    [Arguments("public void M(List<Opaque> items) { }", "PYX004")]
+    [Arguments("public void M(Opaque[] items) { }", "PYX004")]
+    [Arguments("public void M((Opaque, int) pair) { }", "PYX004")]
+    [Arguments("public void M(OpaqueStruct? item) { }", "PYX004")]
+    [Arguments("public void M(DayOfWeek day) { }", "PYX004")]
+    [Arguments("public List<Opaque> M() => [];", "PYX005")]
+    [Arguments("public Task<List<Opaque>> M() => default!;", "PYX005")]
+    public async Task TypesAHandleCannotHold_AreStillReported(string member, string id)
+    {
+        var result = GeneratorHarness.Run(Usings + $$"""
+            public sealed class Opaque { }
+            public struct OpaqueStruct { }
+
+            [PyExport]
+            public class C
+            {
+                {{member}}
+            }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo([id]);
+    }
+
+    [Test]
     public async Task SnakeCase_HandlesAcronymsAndDigits()
     {
         await Assert.That(Naming.ToSnakeCase("AddNumbers")).IsEqualTo("add_numbers");
