@@ -135,6 +135,20 @@ internal static partial class NativeMethods
     [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern unsafe IntPtr PyMemoryView_FromBuffer(PyBufferStruct* view);
 
+    /// <summary>
+    /// Fills <paramref name="view"/> as a one-dimensional buffer of unsigned bytes over
+    /// <paramref name="buf"/>, owned by <paramref name="obj"/>, which it increments. Fails
+    /// with <c>BufferError</c> if <paramref name="flags"/> asks to write a read-only buffer.
+    /// </summary>
+    [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern unsafe int PyBuffer_FillInfo(PyBufferStruct* view, IntPtr obj, void* buf, nint len, int readOnly, int flags);
+
+    // ── Types ──────────────────────────────────────────────────────────────
+
+    /// <summary>Creates a heap type from <paramref name="spec"/>. Returns a new reference.</summary>
+    [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern unsafe IntPtr PyType_FromSpec(PyTypeSpec* spec);
+
     // ── Unicode ────────────────────────────────────────────────────────────
 
     [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -428,10 +428,9 @@ internal sealed class TypeEmitter(
 
         var name = MemberName(method, Naming.AvoidKeyword(Naming.ToSnakeCase(method.Name)));
         var parameters = Parameters(method, method.IsStatic ? 0 : 1, $"{PythonName}.{name ?? method.Name}()");
-        var returns = mapping.MethodReturn(method.ReturnType);
-
-        // A result PyDotNet cannot convert crosses as an opaque handle, if one can hold it.
-        var handle = HandleKind.None;
+        // Memory is lent rather than converted; a result PyDotNet cannot convert crosses as
+        // an opaque handle, if one can hold it.
+        var returns = mapping.MemoryReturn(method.ReturnType, out var handle) ?? mapping.MethodReturn(method.ReturnType);
         returns ??= mapping.MethodReturnHandle(method.ReturnType, out handle);
 
         if (returns is null)
@@ -452,6 +451,8 @@ internal sealed class TypeEmitter(
         {
             HandleKind.Direct => "global::PyDotNet.Exports.PyHandle?",
             HandleKind.Task or HandleKind.ValueTask => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyHandle?>",
+            HandleKind.Memory => "global::PyDotNet.Exports.PyMemoryResult",
+            HandleKind.MemoryAsync => "global::System.Threading.Tasks.Task<global::PyDotNet.Exports.PyMemoryResult>",
             _ => returnsVoid ? "void" : method.ReturnType.ToDisplayString(_qualified),
         };
 
@@ -464,6 +465,8 @@ internal sealed class TypeEmitter(
         {
             HandleKind.Direct => $"global::PyDotNet.Exports.PyHandle.Wrap({call})",
             HandleKind.Task or HandleKind.ValueTask => $"global::PyDotNet.Exports.PyHandle.WrapAsync({call})",
+            HandleKind.Memory => $"global::PyDotNet.Exports.PyMemoryResult.Wrap({call})",
+            HandleKind.MemoryAsync => $"global::PyDotNet.Exports.PyMemoryResult.WrapAsync({call})",
             _ => call,
         };
 
@@ -601,7 +604,8 @@ internal sealed class TypeEmitter(
     {
         var name = MemberName(member, Naming.AvoidKeyword(Naming.ToSnakeCase(member.Name)));
         // A value PyDotNet cannot convert crosses as an opaque handle, in both directions.
-        var getType = mapping.Return(valueType);
+        var lent = mapping.MemoryReturn(valueType, out var memoryKind) is not null && memoryKind == HandleKind.Memory;
+        var getType = lent ? "memoryview" : mapping.Return(valueType);
         var setType = settable ? mapping.Parameter(valueType) : null;
         var getHandle = getType is null;
         var setHandle = settable && setType is null;
@@ -628,8 +632,10 @@ internal sealed class TypeEmitter(
         var valueTypeName = valueType.ToDisplayString(_qualified);
         var memberName = Naming.CSharpIdentifier(member.Name);
 
-        var getterType = getHandle ? "global::PyDotNet.Exports.PyHandle?" : valueTypeName;
-        var getterBody = getHandle ? $"global::PyDotNet.Exports.PyHandle.Wrap(self.{memberName})" : $"self.{memberName}";
+        var getterType = getHandle ? "global::PyDotNet.Exports.PyHandle?" : lent ? "global::PyDotNet.Exports.PyMemoryResult" : valueTypeName;
+        var getterBody = getHandle ? $"global::PyDotNet.Exports.PyHandle.Wrap(self.{memberName})"
+            : lent ? $"global::PyDotNet.Exports.PyMemoryResult.Wrap(self.{memberName})"
+            : $"self.{memberName}";
 
         var getter = NextWrapper();
         _wrappers

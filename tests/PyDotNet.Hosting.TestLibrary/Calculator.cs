@@ -51,6 +51,14 @@ public sealed class Calculator(double start = 0)
         return Total;
     }
 
+    /// <summary>Memory registers, shared with Python: what it writes there, .NET sees.</summary>
+    public Memory<double> Registers() => _registers;
+
+    /// <summary>Adds the registers to the total.</summary>
+    public double AddRegisters() => AddAll(_registers);
+
+    private readonly double[] _registers = new double[4];
+
     /// <summary>A report of the total, as a builder Python can add to.</summary>
     public StringBuilder Report() => new StringBuilder("total=").Append(Total);
 

@@ -84,6 +84,17 @@ internal static unsafe class PyExportRuntime
 
         Handle.__module__ = 'pydotnet'
 
+        class _Memory(_MemoryBase):
+            '''Owns .NET memory lent to Python; a memoryview over it keeps it pinned.'''
+
+            __slots__ = ('_pydotnet_memory',)
+
+        def _memoryview(capsule, fmt):
+            owner = object.__new__(_Memory)
+            owner._pydotnet_memory = capsule
+            view = memoryview(owner)
+            return view if fmt == 'B' else view.cast(fmt)
+
         def _wrap(cls, handle):
             obj = object.__new__(cls)
             obj._pydotnet_handle = handle
@@ -180,6 +191,7 @@ internal static unsafe class PyExportRuntime
     private static IntPtr _baseClass;
     private static IntPtr _handleClass;
     private static IntPtr _wrap;
+    private static IntPtr _memoryview;
 
     // The helper's equality, hashing and installation entry points, kept alive with it.
     private static readonly List<PyObject> _helpers = [];
@@ -393,6 +405,18 @@ internal static unsafe class PyExportRuntime
         if (NativeMethods.PyObject_HasAttrString(module, "ClrObject") == 0)
         {
             NativeMethods.PyErr_Clear();
+
+            // The helper's _Memory derives from it.
+            var memoryBase = PyMemoryExport.CreateBaseType();
+            try
+            {
+                PyApi.Status(NativeMethods.PyDict_SetItemString(globals, PyMemoryExport.BaseName, memoryBase), PyMemoryExport.BaseName);
+            }
+            finally
+            {
+                NativeMethods.Py_DecRef(memoryBase);
+            }
+
             var result = NativeMethods.PyRun_String(HelperSource, PyConstants.FileInput, globals, globals);
             if (result == IntPtr.Zero)
             {
@@ -407,6 +431,7 @@ internal static unsafe class PyExportRuntime
         SetHelper(module, "_type_name", new Func<object?, string>(static a => a?.GetType().FullName ?? "None"));
 
         _wrap = GetAttribute(module, "_wrap");
+        _memoryview = GetAttribute(module, "_memoryview");
         _handleClass = GetAttribute(module, "Handle");
         _baseClass = GetAttribute(module, "ClrObject");
     }
@@ -536,6 +561,12 @@ internal static unsafe class PyExportRuntime
 
         return Wrap(cls, value);
     }
+
+    /// <summary>
+    /// Lends <paramref name="memory"/> to Python as a <c>memoryview</c>. Returns a new
+    /// reference. The caller holds the GIL.
+    /// </summary>
+    internal static IntPtr ToMemoryView(PyMemoryResult memory) => PyMemoryExport.ToMemoryView(memory, _memoryview);
 
     private static IntPtr Wrap(IntPtr cls, object value)
     {
@@ -706,6 +737,12 @@ internal static unsafe class PyExportRuntime
             {
                 NativeMethods.Py_DecRef(_wrap);
                 _wrap = IntPtr.Zero;
+            }
+
+            if (_memoryview != IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(_memoryview);
+                _memoryview = IntPtr.Zero;
             }
 
             if (_handleClass != IntPtr.Zero)

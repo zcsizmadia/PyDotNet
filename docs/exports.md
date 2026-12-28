@@ -283,8 +283,43 @@ Stats.scale(a, 2.0)                                  # a is now [2, 2, 2, 2]
   object without a buffer.
 - **Stub:** the parameter is typed `collections.abc.Buffer`.
 
-Returning .NET memory to Python without copying is not supported yet (Phase 3b). A
-`ReadOnlyMemory<byte>` result arrives as `bytes`, and a `byte[]` parameter is copied.
+A `byte[]` parameter is still copied: declare it `ReadOnlySpan<byte>` to avoid that.
+
+## Returning memory
+
+A method or property returning `Memory<T>` or `ReadOnlyMemory<T>`, with `T` one of the
+element types above, gives Python a `memoryview` over the .NET memory itself, without
+copying. So does a `Task` or `ValueTask` of one.
+
+```csharp
+[PyExport]
+public sealed class Sensor
+{
+    private readonly double[] _samples = new double[1024];
+
+    public ReadOnlyMemory<double> Samples => _samples;   // read-only view
+    public Memory<double> Buffer() => _samples;          // writable view
+}
+```
+
+```python
+a = np.asarray(sensor.samples)    # float64 array over .NET's array, no copy
+sensor.buffer()[0] = 1.0          # .NET sees the write
+```
+
+- **Element type:** the view's format is `T`'s: `'d'` for `double`, `'i'` for `int`, `'B'`
+  for `byte`, and so on.
+- **Read-only:** a `ReadOnlyMemory<T>` view refuses writes; a `Memory<T>` view accepts
+  them.
+- **Lifetime:** the memory is pinned while Python holds any view of it: the
+  `memoryview`, a slice or cast of it, or a NumPy array over it. When Python releases the
+  last one, it is unpinned. Pinning keeps the memory where it is, but .NET may still write
+  to it while Python reads it. Don't change memory you have lent until Python is done
+  with it.
+- **Stub:** the result is typed `memoryview`.
+- **`ReadOnlyMemory<byte>`:** also a `memoryview` now. Call `bytes(result)` for a copy.
+- **Arrays:** a `T[]` result is converted to a `list`, as everywhere in PyDotNet. Return
+  `array.AsMemory()` to lend it instead.
 
 ## Type stubs
 

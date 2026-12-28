@@ -505,7 +505,7 @@ internal static unsafe class DelegateBridge
     };
 
     /// <summary>Sets a Python exception of the named builtin type.</summary>
-    private static void SetError(string typeName, string message)
+    internal static void SetError(string typeName, string message)
     {
         var type = ResolveBuiltinException(typeName)
             ?? ResolveBuiltinException("RuntimeError");
