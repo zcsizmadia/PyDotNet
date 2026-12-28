@@ -76,12 +76,20 @@ internal sealed class TypeMapping(string currentModule)
             return null;
         }
 
-        var writable = named.ConstructedFrom.ToDisplayString() switch
+        bool writable;
+        switch (named.ConstructedFrom.ToDisplayString())
         {
-            "System.Span<T>" => true,
-            "System.ReadOnlySpan<T>" => false,
-            _ => (bool?)null,
-        };
+            case "System.Span<T>":
+                writable = true;
+                break;
+
+            case "System.ReadOnlySpan<T>":
+                writable = false;
+                break;
+
+            default:
+                return null;
+        }
 
         var element = named.TypeArguments[0];
         var numeric = element.SpecialType is
@@ -91,7 +99,7 @@ internal sealed class TypeMapping(string currentModule)
             SpecialType.System_Int64 or SpecialType.System_UInt64 or
             SpecialType.System_Single or SpecialType.System_Double;
 
-        return writable is { } w && numeric ? (element, w) : null;
+        return numeric ? (element, writable) : null;
     }
 
     /// <summary>The stub spelling of a span parameter: any object with a buffer (PEP 688).</summary>
