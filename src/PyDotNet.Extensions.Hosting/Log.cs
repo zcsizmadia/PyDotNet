@@ -29,6 +29,17 @@ internal static partial class Log
     [LoggerMessage(Level = LogLevel.Warning, Message = "PyDotNet virtual environment: {Warning}")]
     internal static partial void VirtualEnvironmentWarning(this ILogger logger, string warning);
 
+    [LoggerMessage(Level = LogLevel.Debug, Message = "PyDotNet: preloaded module {Module}.")]
+    internal static partial void ModulePreloaded(this ILogger logger, string module);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "PyDotNet: required package {Package} is installed, version {Version}.")]
+    internal static partial void PackageFound(this ILogger logger, string package, string version);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "PyDotNet: the runtime isn't running, so PreloadModules and RequiredPackages were not checked.")]
+    internal static partial void StartupChecksSkipped(this ILogger logger);
+
     [LoggerMessage(
         Level = LogLevel.Information,
         Message = "PyDotNet: draining, allowing up to {Timeout} for in-flight Python work.")]

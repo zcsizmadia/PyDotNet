@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using PyDotNet.Exceptions;
 using PyDotNet.Runtime;
 
 namespace PyDotNet.Extensions.Hosting;
@@ -22,31 +23,55 @@ public sealed class PyDotNetHostedService : IHostedService
     private readonly PyDotNetOptions _options;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<PyDotNetHostedService> _logger;
+    private readonly PyDotNetStartupReport _report;
 
     // Whether this service brought the runtime up, and so owns shutting it down. A runtime
     // initialized by someone else (InitializeOnStartup = false, or already running when the
     // host started) is theirs to shut down.
     private bool _initializedRuntime;
 
-    /// <summary>Creates the hosted service. Resolved from dependency injection.</summary>
+    /// <summary>Creates the hosted service, with a startup report of its own.</summary>
     public PyDotNetHostedService(
         IOptions<PyDotNetOptions> options,
         ILoggerFactory loggerFactory,
         ILogger<PyDotNetHostedService> logger)
+        : this(options, loggerFactory, logger, new PyDotNetStartupReport())
+    {
+    }
+
+    /// <summary>
+    /// Creates the hosted service, recording what startup finds in
+    /// <paramref name="report"/>. Resolved from dependency injection.
+    /// </summary>
+    public PyDotNetHostedService(
+        IOptions<PyDotNetOptions> options,
+        ILoggerFactory loggerFactory,
+        ILogger<PyDotNetHostedService> logger,
+        PyDotNetStartupReport report)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         _options = options.Value;
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _report = report ?? throw new ArgumentNullException(nameof(report));
     }
 
-    /// <summary>Initializes the runtime, unless configuration asked it not to.</summary>
+    /// <summary>
+    /// Initializes the runtime, unless configuration asked it not to, then checks
+    /// <see cref="PyDotNetOptions.RequiredPackages"/> and imports
+    /// <see cref="PyDotNetOptions.PreloadModules"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A required package is missing or has the wrong version, or a module failed to import.
+    /// A runtime this service initialized is shut down again first.
+    /// </exception>
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (!_options.InitializeOnStartup)
         {
             _logger.InitializationSkipped();
+            RunStartupChecks();
             return Task.CompletedTask;
         }
 
@@ -77,7 +102,103 @@ public sealed class PyDotNetHostedService : IHostedService
             }
         }
 
+        try
+        {
+            RunStartupChecks();
+        }
+        catch
+        {
+            // The host won't call StopAsync for a service whose start failed, so release a
+            // runtime this service brought up before the failure propagates.
+            if (_initializedRuntime)
+            {
+                _initializedRuntime = false;
+                PyRuntime.Shutdown();
+            }
+
+            throw;
+        }
+
         return Task.CompletedTask;
+    }
+
+    private void RunStartupChecks()
+    {
+        if (_options.RequiredPackages.Count == 0 && _options.PreloadModules.Count == 0)
+        {
+            return;
+        }
+
+        if (PyRuntime.State != PyRuntimeState.Running)
+        {
+            _logger.StartupChecksSkipped();
+            return;
+        }
+
+        using var interpreter = PyRuntime.CreateInterpreter();
+        CheckRequiredPackages(interpreter);
+        PreloadModules(interpreter);
+    }
+
+    private void CheckRequiredPackages(PyInterpreter interpreter)
+    {
+        var problems = new List<string>();
+        foreach (var text in _options.RequiredPackages)
+        {
+            if (!PackageRequirement.TryParse(text, out var requirement, out var error))
+            {
+                problems.Add(error!);
+                continue;
+            }
+
+            string version;
+            try
+            {
+                // The name is validated as [A-Za-z0-9._-], so it is safe to quote.
+                using var result = interpreter.Evaluate(
+                    $"__import__('importlib.metadata').metadata.version('{requirement!.Name}')");
+                version = result.As<string>();
+            }
+            catch (PythonException ex) when (ex.PythonExceptionType.EndsWith("PackageNotFoundError", StringComparison.Ordinal))
+            {
+                problems.Add($"'{requirement!.Name}' is not installed (required: '{requirement.Text}').");
+                continue;
+            }
+
+            if (!requirement.IsSatisfiedBy(version))
+            {
+                problems.Add($"'{requirement.Name}' {version} is installed, but '{requirement.Text}' is required.");
+                continue;
+            }
+
+            _report.AddPackage(requirement.Name, version);
+            _logger.PackageFound(requirement.Name, version);
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "PyDotNet: RequiredPackages are not satisfied: " + string.Join(" ", problems));
+        }
+    }
+
+    private void PreloadModules(PyInterpreter interpreter)
+    {
+        foreach (var module in _options.PreloadModules)
+        {
+            try
+            {
+                interpreter.ImportModule(module).Dispose();
+            }
+            catch (PythonException ex)
+            {
+                throw new InvalidOperationException(
+                    $"PyDotNet: PreloadModules: importing '{module}' failed: {ex.Message}", ex);
+            }
+
+            _report.AddPreloadedModule(module);
+            _logger.ModulePreloaded(module);
+        }
     }
 
     /// <summary>
