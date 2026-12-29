@@ -23,6 +23,11 @@ public sealed class PyDotNetHostedService : IHostedService
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<PyDotNetHostedService> _logger;
 
+    // Whether this service brought the runtime up, and so owns shutting it down. A runtime
+    // initialized by someone else (InitializeOnStartup = false, or already running when the
+    // host started) is theirs to shut down.
+    private bool _initializedRuntime;
+
     /// <summary>Creates the hosted service. Resolved from dependency injection.</summary>
     public PyDotNetHostedService(
         IOptions<PyDotNetOptions> options,
@@ -53,7 +58,13 @@ public sealed class PyDotNetHostedService : IHostedService
             PyRuntime.SetLogger(_loggerFactory.CreateLogger("PyDotNet"));
         }
 
+        var wasRunning = PyRuntime.State == PyRuntimeState.Running;
         PyRuntime.Initialize(_options.ToRuntimeOptions());
+        _initializedRuntime = !wasRunning;
+        if (wasRunning)
+        {
+            _logger.AlreadyRunning();
+        }
 
         var configuration = PyRuntime.EffectiveConfiguration;
         if (configuration is not null)
@@ -70,21 +81,31 @@ public sealed class PyDotNetHostedService : IHostedService
     }
 
     /// <summary>
-    /// Drains in-flight Python async work and releases the runtime's managed resources.
+    /// Drains in-flight Python async work and releases the runtime's managed resources, if
+    /// this service initialized the runtime.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A runtime the service didn't initialize (because <see cref="PyDotNetOptions.InitializeOnStartup"/>
+    /// is <see langword="false"/>, or because it was already running when the host started)
+    /// is left running: whoever initialized it shuts it down.
+    /// </para>
+    /// <para>
     /// <see cref="PyRuntime.Shutdown"/> blocks for up to
     /// <see cref="PyDotNetOptions.AsyncShutdownTimeout"/> while admitted operations finish,
     /// so it runs off the thread the host is stopping on. The host's own shutdown timeout
     /// applies on top; if it is shorter than the drain timeout the host wins, which is why
     /// the two are worth setting together.
+    /// </para>
     /// </remarks>
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        if (PyRuntime.State != PyRuntimeState.Running)
+        if (!_initializedRuntime || PyRuntime.State != PyRuntimeState.Running)
         {
             return Task.CompletedTask;
         }
+
+        _initializedRuntime = false;
 
         _logger.Draining(_options.AsyncShutdownTimeout);
 
