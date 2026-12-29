@@ -103,26 +103,16 @@ internal sealed class PythonLoggingForwarder
     public void Uninstall()
     {
         _active = false;
-        var handler = Interlocked.Exchange(ref _handler, null);
-        if (handler is null)
+        using var handler = Interlocked.Exchange(ref _handler, null);
+        if (handler is null || PyRuntime.State != PyRuntimeState.Running)
         {
             return;
         }
 
-        try
-        {
-            if (PyRuntime.State == PyRuntimeState.Running)
-            {
-                using var interpreter = PyRuntime.CreateInterpreter();
-                using var root = interpreter.Evaluate("__import__('logging').getLogger()");
-                using var remove = root.GetAttr("removeHandler");
-                using var _ = remove.Call(handler);
-            }
-        }
-        finally
-        {
-            handler.Dispose();
-        }
+        using var interpreter = PyRuntime.CreateInterpreter();
+        using var root = interpreter.Evaluate("__import__('logging').getLogger()");
+        using var remove = root.GetAttr("removeHandler");
+        using var _ = remove.Call(handler);
     }
 
     private void Forward(string name, int level, string message, string? excType, string? excMessage, string? traceback)
