@@ -98,6 +98,26 @@ public sealed class PyDotNetOptions
     public bool UseHostLogger { get; set; } = true;
 
     /// <summary>
+    /// Modules to import at startup, such as <c>numpy</c> or <c>app.model</c>, in order.
+    /// A module that fails to import fails startup, instead of the first request that needs
+    /// it, and the first request doesn't pay for the import.
+    /// </summary>
+    public IList<string> PreloadModules { get; set; } = [];
+
+    /// <summary>
+    /// Packages that must be installed, with optional versions, such as <c>numpy</c> or
+    /// <c>numpy&gt;=2,&lt;3</c>. They are checked through <c>importlib.metadata</c> at startup:
+    /// a missing package or wrong version fails startup, and the versions found appear in the
+    /// health check. Nothing is ever installed.
+    /// </summary>
+    /// <remarks>
+    /// The version syntax is a subset of PEP 440: <c>==</c>, <c>!=</c>, <c>&gt;=</c>,
+    /// <c>&lt;=</c>, <c>&gt;</c>, <c>&lt;</c>, <c>~=</c> and <c>==X.Y.*</c>, compared on release
+    /// numbers. Pre-release and local tags are ignored. Extras and markers aren't accepted.
+    /// </remarks>
+    public IList<string> RequiredPackages { get; set; } = [];
+
+    /// <summary>
     /// Converts to the immutable runtime form. Called once, at startup.
     /// </summary>
     public PyRuntimeOptions ToRuntimeOptions()

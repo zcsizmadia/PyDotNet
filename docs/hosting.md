@@ -41,6 +41,8 @@ used without a rebuild — which is the setting most likely to differ between en
     "SysPathPlacement": "Prepend",
     "MaximumConcurrentAsyncOperations": 64,
     "AsyncShutdownTimeout": "00:00:10",
+    "RequiredPackages": [ "numpy>=2,<3", "pandas" ],
+    "PreloadModules": [ "numpy", "app.model" ],
     "Isolation": {
       "Isolated": true
     }
@@ -50,7 +52,7 @@ used without a rebuild — which is the setting most likely to differ between en
 
 The interpreter and isolation options are described under [Virtual environments and
 isolation](virtual-environments.md). The rest are runtime settings a server cares about,
-and three that only mean something to a host:
+and four that only mean something to a host:
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -59,6 +61,15 @@ and three that only mean something to a host:
 | `InitializeOnStartup` | `true` | Set false when something else in the process owns initialization; the health check and injection still apply, and the host leaves shutdown to that owner |
 | `UseHostLogger` | `true` | Hands the host's `ILoggerFactory` to PyDotNet before `Initialize` |
 | `AsyncShutdownTimeout` | 30s | How long the drain waits for in-flight Python async work |
+| `RequiredPackages` | none | Packages, with optional versions, that must be installed; checked at startup (see below) |
+| `PreloadModules` | none | Modules imported at startup, in order (see below) |
+
+The settings are validated when the host starts, before any hosted service runs, and every
+problem is reported at once in an `OptionsValidationException` that names the setting: an
+out-of-range number, contradictory isolation flags, a malformed requirement or an empty
+module name. Whether paths such as `VirtualEnvironmentPath` exist is checked by
+`Initialize` instead, because validation also runs whenever the options are read, possibly
+on a machine without them.
 
 Other overloads bind a different section, or apply code after binding:
 
@@ -120,6 +131,21 @@ the effective configuration — which interpreter was resolved, which version, w
 applied. Any virtual environment mismatch is logged as a warning. PyDotNet's default logger
 discards everything, so without this that warning goes nowhere.
 
+Then it checks **`RequiredPackages`** through `importlib.metadata`, and imports
+**`PreloadModules`**:
+
+- A missing package, a wrong version or a module that fails to import fails startup with
+  an `InvalidOperationException` saying which, instead of the first request that needs it
+  failing. A runtime the host initialized is shut down again first.
+- The first request doesn't pay for importing a large module.
+- Nothing is ever installed: this is a check, not pip.
+
+Requirements take a subset of PEP 440: `==`, `!=`, `>=`, `<=`, `>`, `<`, `~=` and
+`==X.Y.*`, joined by commas (`numpy>=2,<3`). Versions are compared on their release numbers;
+pre-release and local tags are ignored, and extras and environment markers aren't accepted.
+The versions found, and the modules preloaded, appear in the health check and in
+`PyDotNetStartupReport`, which can be injected.
+
 **Shutdown** stops admitting Python async work, waits up to `AsyncShutdownTimeout` for
 in-flight operations to finish, and releases the runtime's managed resources. It runs off
 the thread the host is stopping on, because the drain blocks. It happens only if the
@@ -156,7 +182,8 @@ initialization API ran, and the virtual environment and `sys.path` settings that
 applied. Interpreter discovery has several fallbacks, so a deployment that starts
 successfully may still not be running the interpreter its author intended — and that is
 the sort of thing a health endpoint should be able to answer without anyone shelling into
-the container.
+the container. With `RequiredPackages` set it also carries each package's installed version
+(`package:numpy` = `2.3.1`), and with `PreloadModules`, the modules imported.
 
 The mismatch is `Degraded` rather than `Unhealthy` deliberately: the process is serving
 requests, and the check is a path comparison that layouts vary enough to make advisory.

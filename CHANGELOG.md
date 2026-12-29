@@ -23,6 +23,11 @@ previously published version, and the build fails on an unintended breaking API 
   `Narrow`, `Select`, `IndexSelect`, `Gather`, `MaskedSelect`, `TopK` and
   `PyTorchTensor.Where`; and `Arange` overloads for integers. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 
+- **Hosting: required packages, preloaded modules, and option validation at startup.**
+  `RequiredPackages` (such as `numpy>=2,<3`) are checked through `importlib.metadata` and
+  `PreloadModules` are imported when the host starts; either failing fails startup, and the
+  versions found appear in the health check and `PyDotNetStartupReport`. `PyDotNetOptions` is
+  validated at startup too (`ValidateOnStart`), reporting every bad setting by name. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
 - **NumPy: comparisons and boolean masks.** `NdArray.Greater`, `GreaterOrEqual`, `Less`,
   `LessOrEqual`, `Equal` and `NotEqual` (with an array or a scalar) return `bool` masks;
   `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and

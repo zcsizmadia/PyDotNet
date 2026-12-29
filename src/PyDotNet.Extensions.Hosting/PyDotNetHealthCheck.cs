@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using PyDotNet.Runtime;
@@ -25,6 +26,24 @@ public sealed class PyDotNetHealthCheck : IHealthCheck
 {
     /// <summary>The name this check is registered under by default: <c>pydotnet</c>.</summary>
     public const string DefaultName = "pydotnet";
+
+    private readonly PyDotNetStartupReport? _report;
+
+    /// <summary>Creates the check without a startup report.</summary>
+    public PyDotNetHealthCheck()
+        : this(null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the check, including the package versions and preloaded modules in
+    /// <paramref name="report"/> in its data. Resolved from dependency injection.
+    /// </summary>
+    [ActivatorUtilitiesConstructor]
+    public PyDotNetHealthCheck(PyDotNetStartupReport? report = null)
+    {
+        _report = report;
+    }
 
     /// <inheritdoc />
     public Task<HealthCheckResult> CheckHealthAsync(
@@ -56,6 +75,19 @@ public sealed class PyDotNetHealthCheck : IHealthCheck
                 data["additionalSysPaths"] = string.Join(
                     ";", configuration.AdditionalSysPaths);
                 data["sysPathPlacement"] = configuration.SysPathPlacement.ToString();
+            }
+        }
+
+        if (_report is not null)
+        {
+            foreach (var (package, packageVersion) in _report.PackageVersions)
+            {
+                data["package:" + package] = packageVersion;
+            }
+
+            if (_report.PreloadedModules is { Count: > 0 } modules)
+            {
+                data["preloadedModules"] = string.Join(";", modules);
             }
         }
 
