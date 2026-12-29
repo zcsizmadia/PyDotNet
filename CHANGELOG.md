@@ -23,6 +23,12 @@ previously published version, and the build fails on an unintended breaking API 
   `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and
   `Select(mask)` and `SetWhere(mask, value)` read and write through them (`a[mask]`,
   `a[mask] = value`). ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
+- **Matplotlib: save options, stream output, and more figure and axes calls.**
+  `SaveOptions` (`Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox`, which can be
+  turned off for an image of exactly width × height × dpi pixels); `Figure.SaveTo` and
+  `SaveToAsync` write to a `Stream`; `Figure.SupTitle` and `UseConstrainedLayout`;
+  `Axes.Barh`, `AxHLine`, `AxVLine` and `Legend(location)`; and `AsPyObject()` on `Figure`
+  and `Axes` for anything not wrapped. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
 
 - **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
   - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and
@@ -110,6 +116,14 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **`PyTorchTensor.Max(dim)` and `Min(dim)` returned a broken tensor.** torch returns a
+  `(values, indices)` named tuple there, which was wrapped as a tensor with an empty shape
+  and an unknown dtype. They now return the values; the new `MaxWithIndices` and
+  `MinWithIndices` return both. ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **The `docs/torch.md` quick start didn't compile**: it used `a + b` and `a * 2f + b`, and
+  `PyTorchTensor` had no operators. It now has `+ - * /` (tensor or scalar on either side)
+  and unary `-`, with `Add`, `Subtract`, `Multiply` and `Divide` overloads taking a scalar.
+  ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
 - **The hosted service shut down a runtime it didn't start.** With `InitializeOnStartup =
   false`, the option for when something else owns the runtime, stopping the host still
   drained and shut it down; so did a runtime already running when the host started. The

@@ -67,7 +67,12 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SaveToSvg()` | Renders to SVG and returns the raw bytes. |
 | `SaveToPdf()` | Renders to PDF and returns the raw bytes (72 dpi). |
 | `SaveToBytes(string format, int dpi)` | Generic render: `"png"`, `"svg"`, `"pdf"`, etc. All save methods trim surrounding whitespace (`bbox_inches='tight'`), so a PNG is usually smaller than width × height × dpi pixels. |
+| `SaveToBytes(string format, SaveOptions options)` | Render with `SaveOptions`: `Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox` (set `false` for exactly width × height × dpi pixels). |
+| `SaveTo(Stream, format, options?)` / `SaveToAsync(...)` | Render and write to a stream, such as an HTTP response body. The stream is left open. |
+| `SupTitle(string)` | A title over the whole figure (`fig.suptitle`). |
+| `UseConstrainedLayout()` | Switches to the constrained layout engine, which keeps labels, titles and legends from overlapping on every render. |
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
+| `AsPyObject()` | The underlying `matplotlib.figure.Figure`, for anything not wrapped. Don't dispose it. |
 | `Dispose()` | Closes the figure (`plt.close(fig)`), so pyplot no longer holds it, and releases it. |
 
 ### `Axes`
@@ -79,6 +84,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `Plot(x, y, color?, label?, lineStyle?)` | `ax.plot(x, y, ...)` | Line chart. |
 | `Scatter(x, y, color?, label?)` | `ax.scatter(x, y, ...)` | Scatter chart. |
 | `Bar(categories, values, color?, label?)` | `ax.bar(cats, vals, ...)` | Bar chart with string category labels. |
+| `Barh(categories, values, color?, label?)` | `ax.barh(cats, vals, ...)` | Horizontal bar chart, categories on the Y axis. |
+| `AxHLine(y, color?, lineStyle?, label?)` / `AxVLine(x, ...)` | `ax.axhline(...)` / `ax.axvline(...)` | A horizontal or vertical reference line across the axes. |
 | `Hist(values, bins, color?, label?)` | `ax.hist(vals, bins=...)` | Histogram. |
 | `FillBetween(x, y1, y2, alpha?, color?, label?)` | `ax.fill_between(...)` | Shaded area between two curves. |
 | `ErrorBar(x, y, yErr, fmt?, color?, label?)` | `ax.errorbar(...)` | Points with symmetric error bars. |
@@ -95,6 +102,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SetXLabel(string)` | `ax.set_xlabel(...)` | X-axis label. |
 | `SetYLabel(string)` | `ax.set_ylabel(...)` | Y-axis label. |
 | `Legend()` | `ax.legend()` | Show legend for labelled series. |
+| `Legend(string location)` | `ax.legend(loc=...)` | Legend at `"upper left"`, `"lower right"`, `"best"`, … |
+| `AsPyObject()` | — | The underlying `matplotlib.axes.Axes`, for anything not wrapped. Don't dispose it. |
 | `Grid(bool visible = true)` | `ax.grid(...)` | Toggle background grid. |
 | `SetXLim(double min, double max)` | `ax.set_xlim(...)` | X-axis display range. |
 | `SetYLim(double min, double max)` | `ax.set_ylim(...)` | Y-axis display range. |
@@ -158,6 +167,21 @@ byte[] pdf = fig.SaveToPdf();
 byte[] raw = fig.SaveToBytes("pdf", dpi: 300);
 ```
 
+### Writing to a stream
+
+```csharp
+// ASP.NET Core: render straight into the response, transparent, at an exact size.
+app.MapGet("/chart.png", async (HttpContext http) =>
+{
+    using var fig = plt.Figure(widthInches: 6, heightInches: 4, dpi: 100);
+    fig.Axes.Plot(x, y);
+    fig.SupTitle("Requests per minute");
+    http.Response.ContentType = "image/png";
+    await fig.SaveToAsync(http.Response.Body, "png",
+        new SaveOptions { Dpi = 100, Transparent = true, TightBoundingBox = false }); // 600 × 400
+});
+```
+
 ### 2-D heatmap
 
 ```csharp
@@ -217,7 +241,7 @@ byte[] png = fig.SaveToPng();
 
 ## Python API coverage
 
-~30 operations across `MatplotlibModule`, `Figure`, and `Axes`.
+~40 operations across `MatplotlibModule`, `Figure`, and `Axes`.
 
 **Notable gaps:** color bars (`colorbar`), 3-D plots (`Axes3D`), animation, contour plots, custom tick formatters, and interactive backends.
 
