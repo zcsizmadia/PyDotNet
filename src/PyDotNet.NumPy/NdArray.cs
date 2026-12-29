@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 
 using PyDotNet.Exceptions;
+using PyDotNet.Native;
 using PyDotNet.NumPy.Internal;
 using PyDotNet.Types;
 
@@ -723,6 +724,47 @@ public sealed class NdArray : IDisposable
     }
 
     // ── Interop ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Wraps a <c>numpy.ndarray</c> returned by raw Python calls, taking a new reference; the
+    /// caller still owns <paramref name="obj"/> and disposes it as before.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="obj"/> is not a <c>numpy.ndarray</c>.</exception>
+    public static NdArray FromPyObject(PyObject obj)
+    {
+        ArgumentNullException.ThrowIfNull(obj);
+
+        using var gil = new GilScope();
+        if (NativeMethods.PyObject_HasAttrString(obj.Handle, "__array_interface__") == 0
+            || NativeMethods.PyObject_HasAttrString(obj.Handle, "dtype") == 0
+            || NativeMethods.PyObject_HasAttrString(obj.Handle, "ndim") == 0)
+        {
+            throw new ArgumentException("The object is not a numpy.ndarray.", nameof(obj));
+        }
+
+        NativeMethods.Py_IncRef(obj.Handle);
+        return new NdArray(PyObject.FromNewReference(obj.Handle));
+    }
+
+    /// <summary>NumPy's representation of the array (<c>repr(a)</c>), such as <c>array([1., 2.])</c>.</summary>
+    public override string ToString()
+    {
+        if (_disposed)
+        {
+            return "NdArray (disposed)";
+        }
+
+        using var gil = new GilScope();
+        var repr = NativeMethods.PyObject_Repr(_obj.Handle);
+        if (repr == IntPtr.Zero)
+        {
+            NativeMethods.PyErr_Clear();
+            return nameof(NdArray);
+        }
+
+        using var text = PyObject.FromNewReference(repr);
+        return text.As<string>();
+    }
 
     /// <summary>
     /// Returns the underlying Python ndarray object for use in raw PyDotNet API calls.

@@ -18,6 +18,13 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
+  a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
+  `Inv`, `Solve`, `Det`, `Norm`, `Eig`, `Eigh`, `Svd`, `Qr` and `Lstsq`, throwing
+  `NumpyLinAlgException` for a `LinAlgError`; `Save`/`Load` and `Savez`/`LoadNpz` read and
+  write `.npy` and `.npz` files without unpickling; and `NdArray.FromPyObject` and
+  `ToString` (NumPy's repr). ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
+
 - **Hosting: Python logging forwarded to `ILogger`.** With `ForwardPythonLogging`, records
   from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
   levels and the exception info as a `PythonException`. `PythonLoggingMinimumLevel` sets the

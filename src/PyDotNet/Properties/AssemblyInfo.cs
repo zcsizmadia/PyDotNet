@@ -11,3 +11,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("PyDotNet.Matplotlib.Tests")]
 [assembly: InternalsVisibleTo("PyDotNet.Embedding")]
 [assembly: InternalsVisibleTo("PyDotNet.Extensions.Hosting")]
+[assembly: InternalsVisibleTo("PyDotNet.NumPy")]
