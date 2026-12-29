@@ -104,6 +104,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **Matplotlib figures were never closed.** Figures are created through `plt.subplots`,
+  which registers them with pyplot's figure manager, and nothing called `plt.close`, so every
+  figure stayed alive for the life of the process (and Matplotlib warns past 20). `Figure.Dispose`
+  now closes it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
+- **`Figure.Tight()` ignored a failed `tight_layout`**, leaving the Python error set for the
+  next call; it now throws it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
 - **`PyTorchTensor.FromArray` freed memory twice when torch could not be used.** When `import
   torch` failed, or `torch.from_dlpack` was missing, the DLPack capsule was released (which
   frees the pin and the native tensor block) and then both were freed again, corrupting the

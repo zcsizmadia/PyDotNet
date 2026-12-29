@@ -279,4 +279,68 @@ public sealed class MatplotlibTests
         await Assert.That((char)bytes[2]).IsEqualTo('D');
         await Assert.That((char)bytes[3]).IsEqualTo('F');
     }
+
+    // ── Figure lifetime and errors (#197) ─────────────────────────────────
+
+    private static long OpenFigures()
+    {
+        using var count = _interp!.Evaluate("len(__import__('matplotlib.pyplot').pyplot.get_fignums())");
+        return count.As<long>();
+    }
+
+    [Test]
+    public async Task Dispose_ClosesTheFigure()
+    {
+        // pyplot's figure manager used to keep every figure for the life of the process.
+        var before = OpenFigures();
+        for (var i = 0; i < 25; i++)
+        {
+            using var fig = _plt!.Figure();
+            fig.Axes.Plot(X3, Y3);
+        }
+
+        await Assert.That(OpenFigures()).IsEqualTo(before);
+    }
+
+    [Test]
+    public async Task Dispose_ClosesASubplotsFigure()
+    {
+        var before = OpenFigures();
+        var (fig, axes) = _plt!.Subplots(2, 2);
+        foreach (var ax in axes)
+        {
+            ax.Dispose();
+        }
+
+        await Assert.That(OpenFigures()).IsEqualTo(before + 1);
+        fig.Dispose();
+        await Assert.That(OpenFigures()).IsEqualTo(before);
+    }
+
+    [Test]
+    public async Task Tight_WhenTightLayoutFails_Throws()
+    {
+        // Tight() used to ignore the failure and leave the Python error set.
+        _interp!.Execute("""
+            import matplotlib.figure as _pdn_mf
+            _pdn_saved_tight = _pdn_mf.Figure.tight_layout
+            def _pdn_fail(self, *a, **k):
+                raise RuntimeError('tight_layout failed on purpose')
+            _pdn_mf.Figure.tight_layout = _pdn_fail
+            """);
+        try
+        {
+            using var fig = _plt!.Figure();
+            var ex = Assert.Throws<PyDotNet.Exceptions.PythonException>(() => fig.Tight());
+            await Assert.That(ex!.Message).Contains("tight_layout failed on purpose");
+        }
+        finally
+        {
+            _interp.Execute("_pdn_mf.Figure.tight_layout = _pdn_saved_tight");
+        }
+
+        // The error was raised, not left behind for the next call.
+        using var ok = _interp.Evaluate("1 + 1");
+        await Assert.That(ok.As<int>()).IsEqualTo(2);
+    }
 }

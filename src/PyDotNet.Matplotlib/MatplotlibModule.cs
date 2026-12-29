@@ -28,10 +28,11 @@ namespace PyDotNet.Matplotlib;
 /// times from different interpreters in the same process.
 /// </para>
 /// <para>
-/// <b>Python API coverage:</b> ~15 operations across <c>matplotlib</c>, <c>Figure</c>,
-/// and <c>Axes</c>. Covers figure creation, line/scatter/bar/histogram plots, axis labels,
-/// title, legend, grid, axis limits, and PNG/SVG rendering. Notable gaps: subplots grid
-/// (<c>plt.subplots(m, n)</c>), twin axes, log scale, color bars, 3-D plots, animation.
+/// <b>Python API coverage:</b> ~30 operations across <c>matplotlib</c>, <c>Figure</c>,
+/// and <c>Axes</c>. Covers figure creation and subplot grids; line, scatter, bar, histogram,
+/// fill-between, error-bar, image, box, pie and vertical-line plots; axis labels, title,
+/// legend, grid, limits, scales, annotations and twin axes; and PNG, SVG and PDF rendering.
+/// Notable gaps: color bars, 3-D plots, animation.
 /// </para>
 /// </remarks>
 public sealed class MatplotlibModule : IDisposable
