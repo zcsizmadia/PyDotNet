@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: common verbs and Arrow input.** `DataFrame.Unique`, `DropNulls`,
+  `FillNull(string)`, `Rename(mapping)` and `WithColumn`; `Concat` and `FromArrow` on
+  `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.
+  ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
+
 - **Matplotlib: colour bars, heatmap options and date axes.** `Axes.Imshow(data,
   HeatmapOptions)` takes `VMin`/`VMax`, `Interpolation` and `Origin` and returns an
   `AxesImage`, which `Figure.Colorbar` takes; `Axes.Plot(DateTime[], double[])` plots a

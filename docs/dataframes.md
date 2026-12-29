@@ -76,6 +76,8 @@ PyRuntime.Shutdown();
 | `ReadCsv(path)` | Calls `pandas.read_csv(path)`. |
 | `ReadParquet(path)` | Calls `pandas.read_parquet(path)`. |
 | `ReadJson(path)` | Calls `pandas.read_json(path)`. |
+| `FromArrow(PyObject)` | A frame from Arrow data: an `ArrowExport` stream, a `pyarrow.Table`, or anything with `__arrow_c_stream__`. Needs `pyarrow`. |
+| `Concat(params DataFrame[])` | Stacks frames vertically with a fresh index (`pd.concat(..., ignore_index=True)`); columns matched by name. |
 | `Module` | The underlying `pandas` module `PyObject`. |
 
 ### `PolarsModule`
@@ -87,6 +89,8 @@ PyRuntime.Shutdown();
 | `ReadCsv(path)` | Calls `polars.read_csv(path)`. |
 | `ReadParquet(path)` | Calls `polars.read_parquet(path)`. |
 | `ReadJson(path)` | Calls `polars.read_json(path)`. |
+| `FromArrow(PyObject)` | A frame from Arrow data: an `ArrowExport` stream, a `pyarrow.Table` or `RecordBatch`, or anything with `__arrow_c_stream__`. |
+| `Concat(params DataFrame[])` | Stacks frames vertically (`pl.concat(..., how="vertical")`); same columns, order and types. |
 | `Module` | The underlying `polars` module `PyObject`. |
 
 ### `DataFrame`
@@ -108,6 +112,11 @@ PyRuntime.Shutdown();
 | `Drop(params string[] columns)` | Returns a new `DataFrame` without the specified columns. |
 | `Rename(string oldName, string newName)` | Returns a new `DataFrame` with one column renamed. |
 | `FillNull(double value)` | Replaces all nulls / NaNs with `value`. |
+| `FillNull(string value)` | Replaces nulls in string columns only, on both backends. |
+| `Rename(IReadOnlyDictionary<string, string>)` | Renames several columns at once. |
+| `DropNulls(params string[] subset)` | Drops rows with a null in `subset`, or in any column. pandas also drops `NaN`; Polars doesn't, as `NaN` isn't null there. |
+| `Unique(params string[] subset)` | Keeps the first of each duplicate row, compared on `subset` or all columns, in order. |
+| `WithColumn(name, Series)` | Adds a column, or replaces one, matching rows by position. |
 | `Join(DataFrame other, string on, string how = "inner")` | Joins two DataFrames on a key column, with the backend's own spelling of `how`. |
 | `Join(DataFrame other, string on, DataFrameJoinType how)` | The same, with the join type named rather than spelled. |
 | `CrossJoin(DataFrame other)` | Every combination of rows from both frames. |
@@ -347,6 +356,9 @@ using var exported = ArrowExport.FromColumns(new Dictionary<string, Array>
 });
 
 using var table = pa.FromArrowStream(exported);
+
+// Or straight into a frame (each stream is read once, so export again for a second):
+using var frame = pl.FromArrow(ArrowExport.FromColumns(columns));
 ```
 
 **Numeric and boolean columns are handed over, not copied.** The .NET array is pinned and
