@@ -273,4 +273,62 @@ public sealed class PyArrowTableTests
         table.Dispose();
         table.Dispose();
     }
+
+    // ── Stream end and errors (#195) ──────────────────────────────────────
+
+    [Test]
+    public async Task ToArrowBatches_EmptyBatchMidStream_ReadsToTheEnd()
+    {
+        // The end of an Arrow stream is a released array, not an empty batch. The reader
+        // used to stop at the empty one and silently drop everything after it.
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import pyarrow as _pa
+            _b = _pa.record_batch({'id': [1, 2]})
+            _pdn_table = _pa.Table.from_batches([_b, _b.slice(0, 0), _pa.record_batch({'id': [3, 4]})])
+            """);
+        using var table = PyArrowTable.FromPyObject(interp.Evaluate("_pdn_table"));
+
+        var lengths = new List<long>();
+        var ids = new List<long>();
+        using (var reader = table.ToArrowBatches())
+        {
+            foreach (var batch in reader)
+            {
+                lengths.Add(batch.RowCount);
+                ids.AddRange(batch.GetColumn<long>("id").ToArray());
+            }
+        }
+
+        await Assert.That(string.Join(",", lengths)).IsEqualTo("2,0,2");
+        await Assert.That(string.Join(",", ids)).IsEqualTo("1,2,3,4");
+    }
+
+    [Test]
+    public async Task ToArrowBatches_ProducerError_Throws()
+    {
+        // A failing producer used to look like the end of the stream.
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import pyarrow as _pa
+            def _pdn_batches():
+                yield _pa.record_batch({'id': [1, 2]})
+                raise ValueError('producer failed halfway')
+            _pdn_reader = _pa.RecordBatchReader.from_batches(_pa.schema([('id', _pa.int64())]), _pdn_batches())
+            """);
+        using var source = PyArrowTable.FromPyObject(interp.Evaluate("_pdn_reader"));
+
+        var seen = 0L;
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var reader = source.ToArrowBatches();
+            foreach (var batch in reader)
+            {
+                seen += batch.RowCount;
+            }
+        });
+
+        await Assert.That(seen).IsEqualTo(2L);
+        await Assert.That(ex!.Message).Contains("producer failed halfway");
+    }
 }

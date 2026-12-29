@@ -171,8 +171,8 @@ Disposed automatically when the enclosing `foreach` loop advances or completes.
 |---|---|
 | `RowCount` | Rows in this batch. |
 | `Schema` | `IReadOnlyList<ColumnInfo>` describing each column. |
-| `GetColumn<T>(name)` | Zero-copy `ReadOnlySpan<T>` over the raw data buffer. |
-| `GetStringColumn(name)` | Copies UTF-8 string column into `string[]`. |
+| `GetColumn<T>(name)` | Zero-copy `ReadOnlySpan<T>` over the raw data buffer. `T` must match the column's type (see the table below), or it throws. |
+| `GetStringColumn(name)` | Copies a `String`, `LargeString` or `StringView` column into `string[]`. Nulls come back as `""`. |
 
 ### `ColumnInfo`
 
@@ -204,6 +204,15 @@ Arrow format codes mapped to .NET names:
 | `Bool` | `"b"` | packed bits |
 | `String` | `"u"` | UTF-8 (int32 offsets) |
 | `LargeString` | `"U"` | UTF-8 (int64 offsets) |
+| `StringView` | `"vu"` | UTF-8 in the view layout, which Polars uses for strings |
+| `Binary` / `LargeBinary` | `"z"` / `"Z"` | bytes (no reader yet) |
+| `BinaryView` | `"vz"` | bytes in the view layout (no reader yet) |
+| `Unknown` | anything else | — |
+
+`GetColumn<T>` reads the numeric types above, plus three that report `Unknown`: float16
+as `Half`, date32 and time32 as `int`, and date64, time64, timestamp and duration as `long`
+(their storage: days, or units since the epoch or midnight). It throws for `Bool`, which is
+bit-packed, and for the string, binary and nested types, which have no span form.
 
 ## Transformations
 
@@ -367,6 +376,8 @@ read the data a second time.
 ## Zero-copy usage notes
 
 - `GetColumn<T>` returns a `ReadOnlySpan<T>` that points directly into Python-owned memory. The span is valid only until the enclosing `RecordBatch` is disposed (i.e., until the `foreach` body exits). **Do not store the span.**
+- `GetColumn<T>` covers the values buffer only. Where a column has nulls, their slots hold unspecified values; the validity bitmap is not applied.
+- A stream may contain zero-row batches (after a filter, say); the reader returns them and carries on to the end. If the producer fails, iteration throws `InvalidOperationException` with its message.
 - The GIL is held during all Python-backed callbacks (schema reads, `GetNext`, `Release`).
 - Pandas ≥ 3.0 and Polars expose `__arrow_c_stream__` natively (`SupportsArrow` returns `true`). Pandas 2.x requires `pyarrow` for the protocol to be available.
 

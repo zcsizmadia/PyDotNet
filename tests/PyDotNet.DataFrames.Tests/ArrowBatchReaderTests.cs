@@ -100,4 +100,97 @@ public sealed class ArrowBatchReaderTests
             Assert.Throws<KeyNotFoundException>(() => batch.GetColumn<int>("nonexistent"));
         }
     }
+
+    // ── Polars strings (#195) ─────────────────────────────────────────────
+
+    private const string LongText = "longer than the twelve bytes a view holds inline";
+
+    [Test]
+    public async Task GetStringColumn_PolarsStrings_ReadsTheViewLayout()
+    {
+        // Polars exports strings as string_view ("vu"): short values inline in the view,
+        // longer ones in a data buffer. Nulls come back as empty strings.
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = DataFrame.FromPyObject(interp.Evaluate(
+            $"__import__('polars').DataFrame({{'s': ['a', None, '{LongText}']}})"));
+
+        using var reader = df.ToArrowBatches();
+        await Assert.That(reader.Schema[0].DType).IsEqualTo(ColumnDType.StringView);
+
+        var values = new List<string>();
+        foreach (var batch in reader)
+        {
+            values.AddRange(batch.GetStringColumn("s"));
+        }
+
+        await Assert.That(string.Join("|", values)).IsEqualTo($"a||{LongText}");
+    }
+
+    [Test]
+    public async Task GetStringColumn_SlicedPolarsStrings_HonoursTheOffset()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = DataFrame.FromPyObject(interp.Evaluate(
+            $"__import__('polars').DataFrame({{'s': ['x', None, '{LongText}', 'z']}}).slice(1, 2)"));
+
+        var values = new List<string>();
+        using var reader = df.ToArrowBatches();
+        foreach (var batch in reader)
+        {
+            values.AddRange(batch.GetStringColumn("s"));
+        }
+
+        await Assert.That(string.Join("|", values)).IsEqualTo($"|{LongText}");
+    }
+
+    // ── GetColumn<T> type checks (#195) ───────────────────────────────────
+
+    [Test]
+    public async Task GetColumn_WrongElementType_ThrowsNamingTheRightOne()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = MakePolarsFrame(interp);
+
+        using var reader = df.ToArrowBatches();
+        foreach (var batch in reader)
+        {
+            // Used to reinterpret the int64 buffer as int32 values.
+            var ex = Assert.Throws<InvalidOperationException>(() => batch.GetColumn<int>("id"));
+            await Assert.That(ex!.Message).Contains("GetColumn<Int64>");
+        }
+    }
+
+    [Test]
+    public async Task GetColumn_Bool_ThrowsBecauseItIsBitPacked()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = DataFrame.FromPyObject(interp.Evaluate(
+            "__import__('polars').DataFrame({'b': [True, False, True]})"));
+
+        using var reader = df.ToArrowBatches();
+        foreach (var batch in reader)
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => batch.GetColumn<byte>("b"));
+            await Assert.That(ex!.Message).Contains("bit-packed");
+        }
+    }
+
+    [Test]
+    public async Task GetColumn_Timestamp_ReadsAsInt64()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        // Built by casting integers: polars 1.43 on Python 3.15 fails to build a frame
+        // from datetime objects, which is unrelated to what this test checks.
+        using var df = DataFrame.FromPyObject(interp.Evaluate(
+            "(lambda pl: pl.DataFrame({'t': [1_767_225_600_000_000]})"
+            + ".with_columns(pl.col('t').cast(pl.Datetime('us'))))(__import__('polars'))"));
+
+        using var reader = df.ToArrowBatches();
+        foreach (var batch in reader)
+        {
+            // Microseconds since the epoch: 2026-01-01T00:00:00Z.
+            var ticks = batch.GetColumn<long>("t").ToArray();
+            await Assert.That(ticks[0]).IsEqualTo(1_767_225_600_000_000L);
+        }
+    }
 }

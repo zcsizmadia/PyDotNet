@@ -31,7 +31,41 @@ internal static class ArrowFormatHelper
         "U"  => ColumnDType.LargeString,
         "z"  => ColumnDType.Binary,
         "Z"  => ColumnDType.LargeBinary,
+        "vu" => ColumnDType.StringView,
+        "vz" => ColumnDType.BinaryView,
         _    => ColumnDType.Unknown,
+    };
+
+    /// <summary>
+    /// The element type a column's values buffer holds, when it can be read as a span:
+    /// the fixed-width numeric types, <c>float16</c>, and the temporal types, which are
+    /// stored as 32- or 64-bit integers. <see langword="null"/> for everything else.
+    /// </summary>
+    internal static Type? SpanElementType(ColumnInfo column) => column.DType switch
+    {
+        ColumnDType.Int8    => typeof(sbyte),
+        ColumnDType.UInt8   => typeof(byte),
+        ColumnDType.Int16   => typeof(short),
+        ColumnDType.UInt16  => typeof(ushort),
+        ColumnDType.Int32   => typeof(int),
+        ColumnDType.UInt32  => typeof(uint),
+        ColumnDType.Int64   => typeof(long),
+        ColumnDType.UInt64  => typeof(ulong),
+        ColumnDType.Float32 => typeof(float),
+        ColumnDType.Float64 => typeof(double),
+        ColumnDType.Unknown => TemporalOrHalf(column.Format ?? string.Empty),
+        _                   => null,
+    };
+
+    // date32, time32: int32. date64, time64, timestamp, duration: int64. float16: Half.
+    private static Type? TemporalOrHalf(string format) => format switch
+    {
+        "e" => typeof(Half),
+        "tdD" or "tts" or "ttm" => typeof(int),
+        "tdm" or "ttu" or "ttn" => typeof(long),
+        _ when format.StartsWith("ts", StringComparison.Ordinal)
+            || format.StartsWith("tD", StringComparison.Ordinal) => typeof(long),
+        _ => null,
     };
 
     /// <summary>
