@@ -112,6 +112,10 @@ previously published version, and the build fails on an unintended breaking API 
   `PyTorchTensor` had no operators. It now has `+ - * /` (tensor or scalar on either side)
   and unary `-`, with `Add`, `Subtract`, `Multiply` and `Divide` overloads taking a scalar.
   ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **The hosted service shut down a runtime it didn't start.** With `InitializeOnStartup =
+  false`, the option for when something else owns the runtime, stopping the host still
+  drained and shut it down; so did a runtime already running when the host started. The
+  service now shuts down only a runtime it initialized. ([#198](https://github.com/zcsizmadia/PyDotNet/issues/198))
 - **Matplotlib figures were never closed.** Figures are created through `plt.subplots`,
   which registers them with pyplot's figure manager, and nothing called `plt.close`, so every
   figure stayed alive for the life of the process (and Matplotlib warns past 20). `Figure.Dispose`
