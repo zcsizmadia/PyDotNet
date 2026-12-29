@@ -70,6 +70,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SaveToBytes(string format, SaveOptions options)` | Render with `SaveOptions`: `Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox` (set `false` for exactly width × height × dpi pixels). |
 | `SaveTo(Stream, format, options?)` / `SaveToAsync(...)` | Render and write to a stream, such as an HTTP response body. The stream is left open. |
 | `SupTitle(string)` | A title over the whole figure (`fig.suptitle`). |
+| `Colorbar(AxesImage, label?)` | A colour scale beside a heatmap (`fig.colorbar`). |
 | `UseConstrainedLayout()` | Switches to the constrained layout engine, which keeps labels, titles and legends from overlapping on every render. |
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
 | `AsPyObject()` | The underlying `matplotlib.figure.Figure`, for anything not wrapped. Don't dispose it. |
@@ -82,6 +83,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | Member | Python equivalent | Description |
 |--------|-------------------|-------------|
 | `Plot(x, y, color?, label?, lineStyle?)` | `ax.plot(x, y, ...)` | Line chart. |
+| `Plot(DateTime[] x, y, ...)` | `ax.plot(dates, y, ...)` | Line chart over dates. Values are plotted at their wall-clock time, whatever their `Kind`; convert to one time zone first. |
+| `SetXDateFormat(format)` | `xaxis.set_major_formatter(DateFormatter(...))` | Date labels, as a `strftime` format such as `%Y-%m-%d`. |
 | `Scatter(x, y, color?, label?)` | `ax.scatter(x, y, ...)` | Scatter chart. |
 | `Bar(categories, values, color?, label?)` | `ax.bar(cats, vals, ...)` | Bar chart with string category labels. |
 | `Barh(categories, values, color?, label?)` | `ax.barh(cats, vals, ...)` | Horizontal bar chart, categories on the Y axis. |
@@ -90,6 +93,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `FillBetween(x, y1, y2, alpha?, color?, label?)` | `ax.fill_between(...)` | Shaded area between two curves. |
 | `ErrorBar(x, y, yErr, fmt?, color?, label?)` | `ax.errorbar(...)` | Points with symmetric error bars. |
 | `Imshow(data, colorMap?, aspect?)` | `ax.imshow(...)` | 2-D array as image / heatmap (`double[,]`). |
+| `Imshow(data, HeatmapOptions)` | `ax.imshow(...)` | Heatmap with `ColorMap`, `Aspect`, `VMin`/`VMax`, `Interpolation` and `Origin`; returns the `AxesImage` for `Figure.Colorbar`. |
 | `BoxPlot(data, labels)` | `ax.boxplot(...)` | Box-and-whisker plot. |
 | `Pie(values, labels, autopct?)` | `ax.pie(...)` | Pie chart with optional percentage labels. |
 | `VLines(x, yMin, yMax, color?, lineWidth?)` | `ax.vlines(...)` | Vertical lines at each x position. |
@@ -191,8 +195,27 @@ for (int r = 0; r < 8; r++)
         matrix[r, c] = Math.Sin(r * 0.5) * Math.Cos(c * 0.5);
 
 using var fig = plt.Figure(widthInches: 6, heightInches: 5);
-fig.Axes.Imshow(matrix, colorMap: "plasma");
+using var image = fig.Axes.Imshow(matrix, new HeatmapOptions
+{
+    ColorMap = "plasma",
+    VMin = -1, VMax = 1,          // the same scale across several heatmaps
+    Interpolation = "nearest",
+    Origin = "lower",             // row 0 at the bottom
+});
+fig.Colorbar(image, label: "sin × cos");
 fig.Axes.SetTitle("Heatmap");
+byte[] png = fig.SaveToPng();
+```
+
+### Time series
+
+```csharp
+DateTime[] days = Enumerable.Range(0, 30).Select(i => new DateTime(2026, 1, 1).AddDays(i)).ToArray();
+double[] orders = days.Select(d => (double)(d.Day % 7 + 3)).ToArray();
+
+using var fig = plt.Figure();
+fig.Axes.Plot(days, orders, label: "orders");
+fig.Axes.SetXDateFormat("%b %d");
 byte[] png = fig.SaveToPng();
 ```
 
@@ -241,9 +264,9 @@ byte[] png = fig.SaveToPng();
 
 ## Python API coverage
 
-~40 operations across `MatplotlibModule`, `Figure`, and `Axes`.
+~45 operations across `MatplotlibModule`, `Figure`, and `Axes`.
 
-**Notable gaps:** color bars (`colorbar`), 3-D plots (`Axes3D`), animation, contour plots, custom tick formatters, and interactive backends.
+**Notable gaps:** zero-copy input (series are copied into Python lists), `pcolormesh`, 3-D plots (`Axes3D`), animation, contour plots, custom tick formatters, and interactive backends.
 
 ## Supported frameworks
 
