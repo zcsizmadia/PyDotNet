@@ -1,4 +1,5 @@
 using PyDotNet.Exceptions;
+using PyDotNet.Native;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
 
@@ -106,6 +107,67 @@ public sealed class PandasModule : IDisposable
 
         using var result = _pd.Call("read_json", path);
         return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Creates a pandas DataFrame from Arrow data: anything implementing the Arrow PyCapsule
+    /// stream interface (<c>__arrow_c_stream__</c>), such as <see cref="ArrowExport.FromColumns"/>
+    /// output or a <c>pyarrow.Table</c>.
+    /// </summary>
+    /// <remarks>
+    /// Uses <c>pandas.DataFrame.from_arrow</c> (pandas 3), or <c>pyarrow.table(data).to_pandas()</c>
+    /// on older pandas. Either way pandas reads Arrow through <c>pyarrow</c>, which must be
+    /// installed.
+    /// </remarks>
+    /// <param name="arrowData">The Arrow data. A one-shot stream such as <c>ArrowExport</c>'s is consumed.</param>
+    public DataFrame FromArrow(PyObject arrowData)
+    {
+        ArgumentNullException.ThrowIfNull(arrowData);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var frameType = _pd.GetAttr("DataFrame");
+        if (PolarsModule.HasAttr(frameType, "from_arrow"))
+        {
+            using var fromArrow = frameType.GetAttr("from_arrow");
+            using var result = fromArrow.Call(arrowData);
+            return DataFrame.FromPyObject(result);
+        }
+
+        using var pyarrow = PyObject.FromNewReference(ImportOrThrow("pyarrow"));
+        using var table = pyarrow.GetAttr("table");
+        using var arrowTable = table.Call(arrowData);
+        using var toPandas = arrowTable.GetAttr("to_pandas");
+        using var frame = toPandas.Call();
+        return DataFrame.FromPyObject(frame);
+    }
+
+    /// <summary>
+    /// Stacks <paramref name="frames"/> vertically (<c>pd.concat(frames, ignore_index=True)</c>),
+    /// with a fresh 0-based index. Columns are matched by name; one missing from a frame is
+    /// filled with nulls.
+    /// </summary>
+    /// <param name="frames">pandas frames, at least one.</param>
+    public DataFrame Concat(params DataFrame[] frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        ArgumentOutOfRangeException.ThrowIfZero(frames.Length);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var list = frames.Select(f => (object?)(f ?? throw new ArgumentException("A frame is null.", nameof(frames))).PyObj).ToList();
+        using var result = _pd.Call("concat", [list], new Dictionary<string, object?> { ["ignore_index"] = true });
+        return DataFrame.FromPyObject(result);
+    }
+
+    private static IntPtr ImportOrThrow(string name)
+    {
+        using var gil = new GilScope();
+        var module = NativeMethods.PyImport_ImportModule(name);
+        if (module == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        return module;
     }
 
     // ── Underlying module access ───────────────────────────────────────────

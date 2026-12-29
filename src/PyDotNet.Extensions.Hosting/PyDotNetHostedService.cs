@@ -226,12 +226,18 @@ public sealed class PyDotNetHostedService : IHostedService
     /// <para>
     /// <see cref="PyRuntime.Shutdown"/> blocks for up to
     /// <see cref="PyDotNetOptions.AsyncShutdownTimeout"/> while admitted operations finish,
-    /// so it runs off the thread the host is stopping on. The host's own shutdown timeout
-    /// applies on top; if it is shorter than the drain timeout the host wins, which is why
-    /// the two are worth setting together.
+    /// so it runs off the thread the host is stopping on.
+    /// </para>
+    /// <para>
+    /// <paramref name="cancellationToken"/> is the host's: it fires when the host's own
+    /// shutdown timeout (<c>HostOptions.ShutdownTimeout</c>) runs out. This method then
+    /// returns, logging a warning that the drain was cut short, so the host's other services
+    /// can stop; the drain carries on in the background for as long as the process lives.
+    /// Set the host's timeout above <see cref="PyDotNetOptions.AsyncShutdownTimeout"/> to let
+    /// the drain finish.
     /// </para>
     /// </remarks>
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         // Before draining, while the runtime and the host's logger factory are both alive.
         // Records logged after this point are dropped.
@@ -239,13 +245,28 @@ public sealed class PyDotNetHostedService : IHostedService
 
         if (!_initializedRuntime || PyRuntime.State != PyRuntimeState.Running)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         _initializedRuntime = false;
 
         _logger.Draining(_options.AsyncShutdownTimeout);
 
-        return Task.Run(PyRuntime.Shutdown, CancellationToken.None);
+        var shutdown = Task.Run(PyRuntime.Shutdown, CancellationToken.None);
+        try
+        {
+            await shutdown.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.DrainCutShort(_options.AsyncShutdownTimeout);
+
+            // Still running; observe its outcome so a failure isn't an unobserved exception.
+            _ = shutdown.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
     }
 }

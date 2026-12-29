@@ -24,6 +24,10 @@ previously published version, and the build fails on an unintended breaking API 
   `NumpyLinAlgException` for a `LinAlgError`; `Save`/`Load` and `Savez`/`LoadNpz` read and
   write `.npy` and `.npz` files without unpickling; and `NdArray.FromPyObject` and
   `ToString` (NumPy's repr). ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
+- **DataFrames: common verbs and Arrow input.** `DataFrame.Unique`, `DropNulls`,
+  `FillNull(string)`, `Rename(mapping)` and `WithColumn`; `Concat` and `FromArrow` on
+  `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.
+  ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
 
 - **Hosting: Python logging forwarded to `ILogger`.** With `ForwardPythonLogging`, records
   from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
@@ -141,6 +145,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **The hosted service ignored the host's shutdown timeout.** `StopAsync` waited for the
+  whole Python drain, up to `AsyncShutdownTimeout`, however long the host allowed. It now
+  returns when the host's token fires, logging a warning, and the drain finishes in the
+  background. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
 - **`PyTorchTensor.Max(dim)` and `Min(dim)` returned a broken tensor.** torch returns a
   `(values, indices)` named tuple there, which was wrapped as a tensor with an empty shape
   and an unknown dtype. They now return the values; the new `MaxWithIndices` and

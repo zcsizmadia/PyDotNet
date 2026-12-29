@@ -1,4 +1,5 @@
 using PyDotNet.Exceptions;
+using PyDotNet.Native;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
 
@@ -109,6 +110,47 @@ public sealed class PolarsModule : IDisposable
 
         using var result = _pl.Call("read_json", path);
         return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Creates a Polars DataFrame from Arrow data: anything implementing the Arrow PyCapsule
+    /// stream interface (<c>__arrow_c_stream__</c>), such as <see cref="ArrowExport.FromColumns"/>
+    /// output or a <c>pyarrow.Table</c>, or a <c>pyarrow.RecordBatch</c>.
+    /// </summary>
+    /// <param name="arrowData">The Arrow data. A one-shot stream such as <c>ArrowExport</c>'s is consumed.</param>
+    public DataFrame FromArrow(PyObject arrowData)
+    {
+        ArgumentNullException.ThrowIfNull(arrowData);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // pl.DataFrame(stream) rather than pl.from_arrow(stream), which warns that it will
+        // return a Series for streams in Polars 2.
+        using var result = HasAttr(arrowData, "__arrow_c_stream__")
+            ? _pl.Call("DataFrame", arrowData)
+            : _pl.Call("from_arrow", arrowData);
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Stacks <paramref name="frames"/> vertically (<c>pl.concat(frames, how="vertical")</c>).
+    /// They must have the same columns, in the same order, with the same types.
+    /// </summary>
+    /// <param name="frames">Polars frames, at least one.</param>
+    public DataFrame Concat(params DataFrame[] frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        ArgumentOutOfRangeException.ThrowIfZero(frames.Length);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var list = frames.Select(f => (object?)(f ?? throw new ArgumentException("A frame is null.", nameof(frames))).PyObj).ToList();
+        using var result = _pl.Call("concat", [list], new Dictionary<string, object?> { ["how"] = "vertical" });
+        return DataFrame.FromPyObject(result);
+    }
+
+    internal static bool HasAttr(PyObject obj, string name)
+    {
+        using var gil = new GilScope();
+        return NativeMethods.PyObject_HasAttrString(obj.Handle, name) != 0;
     }
 
     // ── Underlying module access ──────────────────────────────────────────
