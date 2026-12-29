@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Hosting: Python logging forwarded to `ILogger`.** With `ForwardPythonLogging`, records
+  from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
+  levels and the exception info as a `PythonException`. `PythonLoggingMinimumLevel` sets the
+  lowest level forwarded. ([#211](https://github.com/zcsizmadia/PyDotNet/issues/211))
+
 - **Hosting: required packages, preloaded modules, and option validation at startup.**
   `RequiredPackages` (such as `numpy>=2,<3`) are checked through `importlib.metadata` and
   `PreloadModules` are imported when the host starts; either failing fails startup, and the
