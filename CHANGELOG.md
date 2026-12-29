@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: dtype conversion, comparisons and indexing.** `PyTorchTensor.ToDtype` and
+  `Half`; `Greater`, `GreaterOrEqual`, `Less`, `LessOrEqual`, `Equal` and `NotEqual`;
+  `Narrow`, `Select`, `IndexSelect`, `Gather`, `MaskedSelect`, `TopK` and
+  `PyTorchTensor.Where`; and `Arange` overloads for integers. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
+
 - **NumPy: comparisons and boolean masks.** `NdArray.Greater`, `GreaterOrEqual`, `Less`,
   `LessOrEqual`, `Equal` and `NotEqual` (with an array or a scalar) return `bool` masks;
   `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and
