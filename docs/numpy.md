@@ -43,7 +43,7 @@ PyRuntime.Shutdown();
 
 ## Zero-copy interop
 
-`FromMemory<T>` exports a .NET `Memory<T>` to NumPy via DLPack — no data is copied. The C# memory is pinned by the DLPack deleter and unpinned automatically when NumPy's array is garbage-collected.
+`FromMemory<T>` lends a .NET `Memory<T>` to NumPy without copying it. The array is writable and writes go straight to the .NET memory. The memory is lent through a `memoryview` that owns the pin (it's `array.base`), so it stays pinned for as long as NumPy refers to it, including views and Python references taken from the array after the `NdArray` is disposed, and is unpinned when the last of them is released.
 
 ```csharp
 float[] prices = { 100f, 102f, 98f, 105f, 110f };
@@ -66,16 +66,15 @@ using var copy = np.FromSpan<double>(stackalloc double[] { 1.0, 2.0, 3.0 });
 
 ## Async reducers
 
-NumPy releases the GIL during BLAS-accelerated computation. The async reducer methods run reductions on the .NET thread pool, enabling true concurrency across multiple arrays:
+NumPy releases the GIL inside many of its loops, reductions such as `sum` and `mean` among them. The async reducer methods run each reduction on the .NET thread pool, so reductions over several arrays can overlap. The `CancellationToken` only cancels a reduction that hasn't started yet; once running, it runs to completion.
 
 ```csharp
 using var a = np.Random.Normal(new long[] { 1_000_000 });
 using var b = np.Random.Normal(new long[] { 1_000_000 });
 using var c = np.Random.Normal(new long[] { 1_000_000 });
 
-// All three reductions proceed in parallel at the native level
-var (meanA, meanB, meanC) = await (a.MeanAsync(), b.MeanAsync(), c.MeanAsync())
-    .WhenAll();   // helper pattern — or use Task.WhenAll directly
+// The three reductions can run at the same time
+var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 ```
 
 ## API reference
@@ -107,7 +106,7 @@ var (meanA, meanB, meanC) = await (a.MeanAsync(), b.MeanAsync(), c.MeanAsync())
 | `Clip(a, min, max)` | Module-level element-wise clamp. |
 | `Sort(a)` | Returns sorted copy (last axis, `numpy.sort`). |
 | `ArgSort(a)` | Returns sort-indices array (`numpy.argsort`). |
-| `BroadcastTo(a, shape)` | Broadcast to `shape` without copying (read-only). |
+| `BroadcastTo(a, shape)` | Broadcast to `shape` without copying. The result is read-only: its `Shape` and `DType` can be read, but `AsSpan`/`ToArray` need a copy first (`AsContiguousArray`). |
 | `Pad(a, before, after, mode)` | Pad all axes uniformly (`numpy.pad`). |
 | `Unique(a)` | Sorted unique elements (`numpy.unique`). |
 | `Tile(a, reps)` | Repeat array along each axis (`numpy.tile`). |
@@ -199,12 +198,17 @@ using var z    = (data - data.Mean()) / data.Std();
 ### Parallel async reductions
 
 ```csharp
-using var batches = Enumerable.Range(0, 8)
+var batches = Enumerable.Range(0, 8)
     .Select(_ => np.Random.Normal(new long[] { 500_000 }))
     .ToArray();
-
-var means = await Task.WhenAll(batches.Select(b => b.MeanAsync()));
-foreach (var b in batches) { b.Dispose(); }
+try
+{
+    var means = await Task.WhenAll(batches.Select(b => b.MeanAsync()));
+}
+finally
+{
+    foreach (var b in batches) { b.Dispose(); }
+}
 ```
 
 ## Lifetime and disposal
