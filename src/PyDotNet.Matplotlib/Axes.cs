@@ -526,16 +526,16 @@ public sealed class Axes : IDisposable
     /// <summary>
     /// Places X ticks at <paramref name="positions"/>, labelled with <paramref name="labels"/>
     /// if given (<c>ax.set_xticks</c>), and rotates the labels by
-    /// <paramref name="rotation"/> degrees, which helps long category names fit.
+    /// <paramref name="rotation"/> degrees if given, which helps long category names fit.
     /// </summary>
-    public void SetXTicks(double[] positions, string[]? labels = null, double rotation = 0)
+    public void SetXTicks(double[] positions, string[]? labels = null, double? rotation = null)
         => SetTicks("x", positions, labels, rotation);
 
     /// <summary>
     /// Places Y ticks at <paramref name="positions"/>, labelled with <paramref name="labels"/>
-    /// if given (<c>ax.set_yticks</c>), rotated by <paramref name="rotation"/> degrees.
+    /// if given (<c>ax.set_yticks</c>), rotated by <paramref name="rotation"/> degrees if given.
     /// </summary>
-    public void SetYTicks(double[] positions, string[]? labels = null, double rotation = 0)
+    public void SetYTicks(double[] positions, string[]? labels = null, double? rotation = null)
         => SetTicks("y", positions, labels, rotation);
 
     /// <summary>Rotates the existing X tick labels by <paramref name="degrees"/> (<c>ax.tick_params(axis='x', labelrotation=...)</c>).</summary>
@@ -545,7 +545,7 @@ public sealed class Axes : IDisposable
         CallAxesMethod("tick_params", [], new Dictionary<string, object?> { ["axis"] = "x", ["labelrotation"] = degrees });
     }
 
-    private void SetTicks(string axis, double[] positions, string[]? labels, double rotation)
+    private void SetTicks(string axis, double[] positions, string[]? labels, double? rotation)
     {
         ArgumentNullException.ThrowIfNull(positions);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -556,9 +556,9 @@ public sealed class Axes : IDisposable
             CallAxesMethod($"set_{axis}ticklabels", [labels]);
         }
 
-        if (rotation != 0)
+        if (rotation is { } degrees)
         {
-            CallAxesMethod("tick_params", [], new Dictionary<string, object?> { ["axis"] = axis, ["labelrotation"] = rotation });
+            CallAxesMethod("tick_params", [], new Dictionary<string, object?> { ["axis"] = axis, ["labelrotation"] = degrees });
         }
     }
 
