@@ -520,6 +520,148 @@ public sealed class PyTorchTensor : PyTensor
     /// <summary>Base-10 logarithm element-wise.</summary>
     public PyTorchTensor Log10() => CallTensorMethod("log10");
 
+    // ── dtype conversion ──────────────────────────────────────────────────
+
+    /// <summary>
+    /// Converts to <paramref name="dtype"/> (<c>tensor.to(dtype)</c>). Returns a new tensor,
+    /// or one sharing this tensor's memory when it already has that dtype.
+    /// </summary>
+    public PyTorchTensor ToDtype(TensorDataType dtype)
+    {
+        using var torchDtype = TorchDType(dtype);
+        return CallTensorMethod("to", torchDtype);
+    }
+
+    /// <summary>
+    /// Converts to <c>float16</c> (<c>tensor.half()</c>). For other types, use
+    /// <see cref="ToDtype"/>.
+    /// </summary>
+    public PyTorchTensor Half() => CallTensorMethod("half");
+
+    // ── Comparisons ───────────────────────────────────────────────────────
+    //
+    // Named methods rather than operators: C# == and != on a class mean reference equality.
+
+    /// <summary>Element-wise <c>a &gt; value</c> (<c>tensor.gt</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Greater(double value) => CallTensorMethod("gt", value);
+
+    /// <summary>Element-wise <c>a &gt; other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Greater(PyTorchTensor other) => CallTensorMethod("gt", NotNull(other));
+
+    /// <summary>Element-wise <c>a &gt;= value</c> (<c>tensor.ge</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor GreaterOrEqual(double value) => CallTensorMethod("ge", value);
+
+    /// <summary>Element-wise <c>a &gt;= other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor GreaterOrEqual(PyTorchTensor other) => CallTensorMethod("ge", NotNull(other));
+
+    /// <summary>Element-wise <c>a &lt; value</c> (<c>tensor.lt</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Less(double value) => CallTensorMethod("lt", value);
+
+    /// <summary>Element-wise <c>a &lt; other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Less(PyTorchTensor other) => CallTensorMethod("lt", NotNull(other));
+
+    /// <summary>Element-wise <c>a &lt;= value</c> (<c>tensor.le</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor LessOrEqual(double value) => CallTensorMethod("le", value);
+
+    /// <summary>Element-wise <c>a &lt;= other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor LessOrEqual(PyTorchTensor other) => CallTensorMethod("le", NotNull(other));
+
+    /// <summary>Element-wise <c>a == value</c> (<c>tensor.eq</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Equal(double value) => CallTensorMethod("eq", value);
+
+    /// <summary>Element-wise <c>a == other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor Equal(PyTorchTensor other) => CallTensorMethod("eq", NotNull(other));
+
+    /// <summary>Element-wise <c>a != value</c> (<c>tensor.ne</c>); a <c>bool</c> tensor.</summary>
+    public PyTorchTensor NotEqual(double value) => CallTensorMethod("ne", value);
+
+    /// <summary>Element-wise <c>a != other</c>; a <c>bool</c> tensor.</summary>
+    public PyTorchTensor NotEqual(PyTorchTensor other) => CallTensorMethod("ne", NotNull(other));
+
+    // ── Indexing ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The slice <c>[start, start + length)</c> along <paramref name="dim"/>
+    /// (<c>tensor.narrow</c>). A view: it shares this tensor's memory.
+    /// </summary>
+    public PyTorchTensor Narrow(int dim, long start, long length) => CallTensorMethod("narrow", dim, start, length);
+
+    /// <summary>
+    /// The entry at <paramref name="index"/> along <paramref name="dim"/>, with that
+    /// dimension removed (<c>tensor.select</c>, <c>t[i]</c> for <c>dim</c> 0). A view.
+    /// </summary>
+    public PyTorchTensor Select(int dim, long index) => CallTensorMethod("select", dim, index);
+
+    /// <summary>
+    /// The entries at <paramref name="indices"/> (a 1-D integer tensor) along
+    /// <paramref name="dim"/> (<c>tensor.index_select</c>). A copy.
+    /// </summary>
+    public PyTorchTensor IndexSelect(int dim, PyTorchTensor indices) => CallTensorMethod("index_select", dim, NotNull(indices));
+
+    /// <summary>
+    /// Gathers values along <paramref name="dim"/> at <paramref name="index"/>, an integer
+    /// tensor of the same rank (<c>tensor.gather</c>).
+    /// </summary>
+    public PyTorchTensor Gather(int dim, PyTorchTensor index) => CallTensorMethod("gather", dim, NotNull(index));
+
+    /// <summary>
+    /// The elements where <paramref name="mask"/> is true, as a 1-D tensor
+    /// (<c>tensor.masked_select</c>, <c>t[mask]</c>).
+    /// </summary>
+    public PyTorchTensor MaskedSelect(PyTorchTensor mask) => CallTensorMethod("masked_select", NotNull(mask));
+
+    /// <summary>
+    /// The <paramref name="k"/> largest (or smallest) values along <paramref name="dim"/>
+    /// and their indices (<c>tensor.topk</c>), sorted. Dispose both.
+    /// </summary>
+    /// <param name="k">How many.</param>
+    /// <param name="dim">The dimension; -1, the default, is the last.</param>
+    /// <param name="largest"><see langword="false"/> for the smallest.</param>
+    public (PyTorchTensor Values, PyTorchTensor Indices) TopK(int k, int dim = -1, bool largest = true)
+        => CallValuesIndicesMethod("topk", k, dim, largest);
+
+    /// <summary>
+    /// Element-wise <paramref name="x"/> where <paramref name="condition"/> is true, else
+    /// <paramref name="y"/> (<c>torch.where</c>).
+    /// </summary>
+    public static PyTorchTensor Where(PyTorchTensor condition, PyTorchTensor x, PyTorchTensor y)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        return x.CallTensorMethod("where", NotNull(condition), NotNull(y));
+    }
+
+    private static PyTorchTensor NotNull(PyTorchTensor tensor, [CallerArgumentExpression(nameof(tensor))] string? name = null)
+    {
+        ArgumentNullException.ThrowIfNull(tensor, name);
+        return tensor;
+    }
+
+    private static PyObject TorchDType(TensorDataType dtype)
+    {
+        var name = TensorDataTypeToTorchString(dtype);
+        using var gil = new GilScope();
+        var torch = NativeMethods.PyImport_ImportModule("torch");
+        if (torch == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        try
+        {
+            var attr = NativeMethods.PyObject_GetAttrString(torch, name);
+            if (attr == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            return PyObject.FromNewReference(attr);
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(torch);
+        }
+    }
+
     // ── Data access ───────────────────────────────────────────────────────
 
     /// <summary>
@@ -736,6 +878,35 @@ public sealed class PyTorchTensor : PyTensor
         ArgumentNullException.ThrowIfNull(interp);
         using var torchMod = interp.ImportModule("torch");
         using var result = torchMod.Call("arange", start, end, step);
+        return From(result);
+    }
+
+    /// <summary>
+    /// Creates the 1-D <c>int64</c> tensor <c>[0, 1, …, end - 1]</c> (<c>torch.arange(end)</c>).
+    /// </summary>
+    public static PyTorchTensor Arange(PyInterpreter interp, long end)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        using var torchMod = interp.ImportModule("torch");
+        using var result = torchMod.Call("arange", end);
+        return From(result);
+    }
+
+    /// <summary>
+    /// Creates a 1-D tensor of integers in [<paramref name="start"/>, <paramref name="end"/>)
+    /// with the given <paramref name="dtype"/> (<c>torch.arange(start, end, step, dtype=...)</c>).
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="dtype"/> is required so that <c>Arange(interp, 0, 10)</c> keeps binding
+    /// to the <see cref="float"/> overload and returning <c>float32</c>, as it always has.
+    /// </remarks>
+    public static PyTorchTensor Arange(PyInterpreter interp, long start, long end, long step, TensorDataType dtype)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        using var torchMod = interp.ImportModule("torch");
+        using var dtypeObj = torchMod.GetAttr(TensorDataTypeToTorchString(dtype));
+        var kwargs = new Dictionary<string, object?> { ["dtype"] = dtypeObj };
+        using var result = torchMod.Call("arange", [start, end, step], kwargs);
         return From(result);
     }
 
@@ -1116,7 +1287,7 @@ public sealed class PyTorchTensor : PyTensor
     }
 
     // torch.max(dim) / torch.min(dim) return a (values, indices) named tuple.
-    private (PyTorchTensor Values, PyTorchTensor Indices) CallValuesIndicesMethod(string method, int dim)
+    private (PyTorchTensor Values, PyTorchTensor Indices) CallValuesIndicesMethod(string method, params object?[] args)
     {
         using var gil = new GilScope();
         var m = NativeMethods.PyObject_GetAttrString(Handle, method);
@@ -1128,7 +1299,7 @@ public sealed class PyTorchTensor : PyTensor
         IntPtr pair;
         try
         {
-            var argTuple = TypeConverter.ToTuple([dim]);
+            var argTuple = TypeConverter.ToTuple(args);
             pair = NativeMethods.PyObject_CallObject(m, argTuple);
             NativeMethods.Py_DecRef(argTuple);
         }
