@@ -147,6 +147,57 @@ public sealed class PolarsModule : IDisposable
         return DataFrame.FromPyObject(result);
     }
 
+    // ── Lazy queries ──────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Starts a lazy query over a Parquet file, or a glob such as <c>data/*.parquet</c>
+    /// (<c>pl.scan_parquet</c>). Only the columns and row groups the query needs are read.
+    /// </summary>
+    public LazyFrame ScanParquet(string path) => Scan("scan_parquet", path);
+
+    /// <summary>Starts a lazy query over a CSV file or glob (<c>pl.scan_csv</c>).</summary>
+    public LazyFrame ScanCsv(string path) => Scan("scan_csv", path);
+
+    /// <summary>Starts a lazy query over a newline-delimited JSON file or glob (<c>pl.scan_ndjson</c>).</summary>
+    public LazyFrame ScanNdjson(string path) => Scan("scan_ndjson", path);
+
+    /// <summary>
+    /// Runs a SQL query over <paramref name="tables"/>, each registered under its key
+    /// (<c>pl.SQLContext(frames=...).execute(query)</c>), and returns it as a lazy query.
+    /// </summary>
+    public LazyFrame Sql(string query, IReadOnlyDictionary<string, LazyFrame> tables)
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        return Sql(query, tables.ToDictionary(kv => kv.Key, kv => (object?)(kv.Value ?? throw new ArgumentException($"Table '{kv.Key}' is null.", nameof(tables))).PyObj, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Runs a SQL query over Polars <paramref name="tables"/>, each registered under its key
+    /// (<c>pl.SQLContext(frames=...).execute(query)</c>), and returns it as a lazy query.
+    /// </summary>
+    public LazyFrame Sql(string query, IReadOnlyDictionary<string, DataFrame> tables)
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        return Sql(query, tables.ToDictionary(kv => kv.Key, kv => (object?)(kv.Value ?? throw new ArgumentException($"Table '{kv.Key}' is null.", nameof(tables))).PyObj, StringComparer.Ordinal));
+    }
+
+    private LazyFrame Sql(string query, Dictionary<string, object?> frames)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(query);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var context = _pl.Call("SQLContext", [], new Dictionary<string, object?> { ["frames"] = frames });
+        using var execute = context.GetAttr("execute");
+        return new LazyFrame(execute.Call(query));
+    }
+
+    private LazyFrame Scan(string function, string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new LazyFrame(_pl.Call(function, path));
+    }
+
     internal static bool HasAttr(PyObject obj, string name)
     {
         using var gil = new GilScope();

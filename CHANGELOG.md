@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: Polars lazy queries.** `PolarsModule.ScanParquet`/`ScanCsv`/`ScanNdjson` and
+  `DataFrame.Lazy()` return a `LazyFrame` with `Select`, `Filter` and `WithColumn` (SQL
+  expressions), `GroupByAgg`, `Join`, `Sort`, `Limit` and `Explain`, run by `Collect` or
+  `CollectAsync` (optionally on the streaming engine) or written with `SinkParquet`/`SinkCsv`;
+  `PolarsModule.Sql` runs SQL over registered frames. ([#205](https://github.com/zcsizmadia/PyDotNet/issues/205))
+
 - **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
   a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
   `Inv`, `Solve`, `Det`, `Norm`, `Eig`, `Eigh`, `Svd`, `Qr` and `Lstsq`, throwing
