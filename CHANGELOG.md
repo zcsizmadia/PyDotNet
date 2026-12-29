@@ -18,6 +18,13 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: save options, stream output, and more figure and axes calls.**
+  `SaveOptions` (`Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox`, which can be
+  turned off for an image of exactly width × height × dpi pixels); `Figure.SaveTo` and
+  `SaveToAsync` write to a `Stream`; `Figure.SupTitle` and `UseConstrainedLayout`;
+  `Axes.Barh`, `AxHLine`, `AxVLine` and `Legend(location)`; and `AsPyObject()` on `Figure`
+  and `Axes` for anything not wrapped. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
+
 - **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
   - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and
     `IArrowArrayStream`.
