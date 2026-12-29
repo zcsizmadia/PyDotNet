@@ -701,80 +701,66 @@ public sealed class PyTorchTensor : PyTensor
         }
 
         var ndim = shape.Length;
-        var dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
 
-        // Allocate DLManagedTensor + shape[] in a single native block.
-        var totalBytes = (nuint)(sizeof(DLManagedTensor) + ndim * sizeof(long));
-        var managed = (DLManagedTensor*)NativeMemory.Alloc(totalBytes);
-        var shapePtr = (long*)((byte*)managed + sizeof(DLManagedTensor));
-
-        for (var i = 0; i < ndim; i++)
-        {
-            shapePtr[i] = shape[i];
-        }
-
-        managed->DlTensor.Data = (void*)dataHandle.AddrOfPinnedObject();
-        managed->DlTensor.Device = new DLDevice { DeviceType = DLDeviceType.Cpu, DeviceId = 0 };
-        managed->DlTensor.NDim = ndim;
-        managed->DlTensor.DType = GetDLDataType<T>();
-        managed->DlTensor.Shape = shapePtr;
-        managed->DlTensor.Strides = null; // compact C-order
-        managed->DlTensor.ByteOffset = 0;
-        managed->ManagerCtx = (void*)GCHandle.ToIntPtr(dataHandle);
-        managed->Deleter = &ReleaseDLPackTensor;
+        // Everything that can fail runs before anything is allocated: the element type,
+        // the torch import and the from_dlpack lookup. Once the capsule exists it owns the
+        // pin and the native block, and its destructor (or torch's deleter, once torch has
+        // consumed it) frees them, so no path below frees them by hand.
+        var dlDataType = GetDLDataType<T>();
 
         using var gil = new GilScope();
-
-        var capsuleNamePtr = _capsuleNamePin.AddrOfPinnedObject();
-        var capsuleDestructorPtr = (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, void>)&DLPackCapsuleDestructor;
-        var capsule = NativeMethods.PyCapsule_NewRaw((IntPtr)managed, capsuleNamePtr, capsuleDestructorPtr);
-        if (capsule == IntPtr.Zero)
-        {
-            dataHandle.Free();
-            NativeMemory.Free(managed);
-            PythonException.ThrowIfPythonErrorOccurred();
-            throw new PyInteropException("Failed to create DLPack capsule.");
-        }
 
         var torchMod = NativeMethods.PyImport_ImportModule("torch");
         if (torchMod == IntPtr.Zero)
         {
-            NativeMethods.Py_DecRef(capsule);
-            dataHandle.Free();
-            NativeMemory.Free(managed);
             PythonException.ThrowIfPythonErrorOccurred();
             throw new PyInteropException("torch module is not available.");
+        }
+
+        IntPtr fromDlpack;
+        try
+        {
+            fromDlpack = NativeMethods.PyObject_GetAttrString(torchMod, "from_dlpack");
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(torchMod);
+        }
+
+        if (fromDlpack == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+            throw new PyInteropException("torch.from_dlpack is not available.");
         }
 
         IntPtr torchHandle;
         try
         {
-            var fromDlpack = NativeMethods.PyObject_GetAttrString(torchMod, "from_dlpack");
-            if (fromDlpack == IntPtr.Zero)
+            var capsule = NewCapsule(data, shape, dlDataType);
+
+            // PyTuple_SetItem steals the capsule reference, so the tuple owns it from here.
+            var argTuple = NativeMethods.PyTuple_New(1);
+            if (argTuple == IntPtr.Zero)
             {
                 NativeMethods.Py_DecRef(capsule);
-                dataHandle.Free();
-                NativeMemory.Free(managed);
                 PythonException.ThrowIfPythonErrorOccurred();
-                throw new PyInteropException("torch.from_dlpack is not available.");
+                throw new PyInteropException("Failed to create the from_dlpack argument tuple.");
             }
 
+            _ = NativeMethods.PyTuple_SetItem(argTuple, 0, capsule);
             try
             {
-                // PyTuple_SetItem steals the capsule reference
-                var argTuple = NativeMethods.PyTuple_New(1);
-                _ = NativeMethods.PyTuple_SetItem(argTuple, 0, capsule);
                 torchHandle = NativeMethods.PyObject_CallObject(fromDlpack, argTuple);
-                NativeMethods.Py_DecRef(argTuple);
             }
             finally
             {
-                NativeMethods.Py_DecRef(fromDlpack);
+                // If torch did not consume the capsule, this runs its destructor, which frees it.
+                NativeMethods.Py_DecRef(argTuple);
             }
         }
         finally
         {
-            NativeMethods.Py_DecRef(torchMod);
+            NativeMethods.Py_DecRef(fromDlpack);
         }
 
         if (torchHandle == IntPtr.Zero)
@@ -787,6 +773,60 @@ public sealed class PyTorchTensor : PyTensor
         var dataType = DetectDataType(torchHandle);
         var detectedShape = DetectShape(torchHandle);
         return new PyTorchTensor(torchHandle, device, dataType, detectedShape);
+    }
+
+    // Pins data, builds the DLManagedTensor (with the shape in the same native block) and
+    // wraps it in a "dltensor" capsule. Caller holds the GIL. On success the capsule owns
+    // both allocations; on failure they are freed here before the exception leaves.
+    private static unsafe IntPtr NewCapsule<T>(T[] data, int[] shape, DLDataType dlDataType)
+        where T : unmanaged
+    {
+        var ndim = shape.Length;
+        var dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
+        DLManagedTensor* managed = null;
+        try
+        {
+            var totalBytes = (nuint)(sizeof(DLManagedTensor) + ndim * sizeof(long));
+            managed = (DLManagedTensor*)NativeMemory.Alloc(totalBytes);
+            var shapePtr = (long*)((byte*)managed + sizeof(DLManagedTensor));
+
+            for (var i = 0; i < ndim; i++)
+            {
+                shapePtr[i] = shape[i];
+            }
+
+            managed->DlTensor.Data = (void*)dataHandle.AddrOfPinnedObject();
+            managed->DlTensor.Device = new DLDevice { DeviceType = DLDeviceType.Cpu, DeviceId = 0 };
+            managed->DlTensor.NDim = ndim;
+            managed->DlTensor.DType = dlDataType;
+            managed->DlTensor.Shape = shapePtr;
+            managed->DlTensor.Strides = null; // compact C-order
+            managed->DlTensor.ByteOffset = 0;
+            managed->ManagerCtx = (void*)GCHandle.ToIntPtr(dataHandle);
+            managed->Deleter = &ReleaseDLPackTensor;
+
+            var capsuleNamePtr = _capsuleNamePin.AddrOfPinnedObject();
+            var capsuleDestructorPtr = (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, void>)&DLPackCapsuleDestructor;
+            var capsule = NativeMethods.PyCapsule_NewRaw((IntPtr)managed, capsuleNamePtr, capsuleDestructorPtr);
+            if (capsule == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+                throw new PyInteropException("Failed to create DLPack capsule.");
+            }
+
+            return capsule;
+        }
+        catch
+        {
+            // No capsule exists, so nothing else will free these.
+            if (managed != null)
+            {
+                NativeMemory.Free(managed);
+            }
+
+            dataHandle.Free();
+            throw;
+        }
     }
 
     // ── DLPack capsule infrastructure ────────────────────────────────────
