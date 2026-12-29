@@ -95,6 +95,64 @@ public sealed class Axes : IDisposable
     }
 
     /// <summary>
+    /// Draws a horizontal bar chart (<c>ax.barh</c>): categories on the Y axis.
+    /// </summary>
+    /// <param name="categories">Category labels for the Y axis.</param>
+    /// <param name="values">Bar lengths.</param>
+    /// <param name="color">Optional bar colour.</param>
+    /// <param name="label">Optional legend label.</param>
+    public void Barh(
+        string[] categories, double[] values,
+        string? color = null, string? label = null)
+    {
+        ArgumentNullException.ThrowIfNull(categories);
+        ArgumentNullException.ThrowIfNull(values);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?>();
+        if (color is not null) { kwargs["color"] = color; }
+        if (label is not null) { kwargs["label"] = label; }
+
+        CallAxesMethod("barh", [categories, values], kwargs);
+    }
+
+    /// <summary>
+    /// Draws a horizontal line across the axes at <paramref name="y"/> (<c>ax.axhline</c>),
+    /// for thresholds and baselines.
+    /// </summary>
+    /// <param name="y">Y position, in data coordinates.</param>
+    /// <param name="color">Optional line colour.</param>
+    /// <param name="lineStyle">Optional line style: <c>"-"</c>, <c>"--"</c>, <c>":"</c>, <c>"-."</c>.</param>
+    /// <param name="label">Optional legend label.</param>
+    public void AxHLine(double y, string? color = null, string? lineStyle = null, string? label = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        CallAxesMethod("axhline", [y], LineKwargs(color, lineStyle, label));
+    }
+
+    /// <summary>
+    /// Draws a vertical line across the axes at <paramref name="x"/> (<c>ax.axvline</c>).
+    /// </summary>
+    /// <param name="x">X position, in data coordinates.</param>
+    /// <param name="color">Optional line colour.</param>
+    /// <param name="lineStyle">Optional line style: <c>"-"</c>, <c>"--"</c>, <c>":"</c>, <c>"-."</c>.</param>
+    /// <param name="label">Optional legend label.</param>
+    public void AxVLine(double x, string? color = null, string? lineStyle = null, string? label = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        CallAxesMethod("axvline", [x], LineKwargs(color, lineStyle, label));
+    }
+
+    private static Dictionary<string, object?> LineKwargs(string? color, string? lineStyle, string? label)
+    {
+        var kwargs = new Dictionary<string, object?>();
+        if (color is not null) { kwargs["color"] = color; }
+        if (lineStyle is not null) { kwargs["linestyle"] = lineStyle; }
+        if (label is not null) { kwargs["label"] = label; }
+        return kwargs;
+    }
+
+    /// <summary>
     /// Draws a histogram (<c>ax.hist</c>).
     /// </summary>
     /// <param name="values">Data values.</param>
@@ -285,6 +343,29 @@ public sealed class Axes : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         CallAxesMethod("legend", []);
+    }
+
+    /// <summary>
+    /// Displays a legend at <paramref name="location"/> (<c>ax.legend(loc=...)</c>):
+    /// <c>"best"</c>, <c>"upper right"</c>, <c>"lower left"</c>, <c>"center"</c> and the other
+    /// Matplotlib location strings.
+    /// </summary>
+    /// <param name="location">A Matplotlib legend location.</param>
+    public void Legend(string location)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(location);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        CallAxesMethod("legend", [], new Dictionary<string, object?> { ["loc"] = location });
+    }
+
+    /// <summary>
+    /// Returns the underlying <c>matplotlib.axes.Axes</c>, for calls this wrapper doesn't
+    /// cover. It shares these axes' lifetime; do not dispose it.
+    /// </summary>
+    public PyObject AsPyObject()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _ax;
     }
 
     /// <summary>

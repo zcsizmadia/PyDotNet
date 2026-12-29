@@ -233,4 +233,122 @@ public sealed class MatplotlibExtendedTests
             foreach (var ax in axes) { ax.Dispose(); }
         }
     }
+
+    // ── Save options and stream output (#210) ─────────────────────────────
+
+    private static (int Width, int Height) PngSize(byte[] png) =>
+        (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)),
+         System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
+
+    [Test]
+    public async Task SaveToBytes_WithoutTightBoundingBox_IsExactlyFigureSizeTimesDpi()
+    {
+        using var fig = _plt!.Figure(widthInches: 4, heightInches: 3, dpi: 100);
+        fig.Axes.Plot(X5, Y5);
+
+        var exact = fig.SaveToBytes("png", new SaveOptions { Dpi = 50, TightBoundingBox = false });
+        var trimmed = fig.SaveToBytes("png", new SaveOptions { Dpi = 50 });
+
+        await Assert.That(PngSize(exact)).IsEqualTo((200, 150));
+        await Assert.That(PngSize(trimmed).Width).IsLessThan(200);
+    }
+
+    [Test]
+    public async Task SaveToBytes_TransparentAndFaceColor_ChangeTheImage()
+    {
+        using var fig = _plt!.Figure(widthInches: 2, heightInches: 2);
+        fig.Axes.Plot(X5, Y5);
+
+        var plain = fig.SaveToBytes("png", new SaveOptions { Dpi = 40 });
+        var transparent = fig.SaveToBytes("png", new SaveOptions { Dpi = 40, Transparent = true });
+        var black = fig.SaveToBytes("png", new SaveOptions { Dpi = 40, FaceColor = "black" });
+
+        await Assert.That(transparent.AsSpan().SequenceEqual(plain)).IsFalse();
+        await Assert.That(black.AsSpan().SequenceEqual(plain)).IsFalse();
+    }
+
+    [Test]
+    public async Task SaveTo_WritesToTheStream_AndLeavesItOpen()
+    {
+        using var fig = _plt!.Figure();
+        fig.Axes.Plot(X5, Y5);
+        using var stream = new MemoryStream();
+
+        fig.SaveTo(stream, "svg");
+        await fig.SaveToAsync(stream, "png", new SaveOptions { Dpi = 30 });
+
+        // Still writable, and holds the SVG followed by the PNG.
+        stream.WriteByte(0);
+        var text = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        await Assert.That(text).Contains("<svg");
+        await Assert.That(text).Contains("PNG");
+    }
+
+    // ── Figure title, layout, escape hatch (#210) ─────────────────────────
+
+    [Test]
+    public async Task SupTitle_SetsTheFigureTitle()
+    {
+        using var fig = _plt!.Figure();
+        fig.SupTitle("Quarterly revenue");
+
+        using var getSupTitle = fig.AsPyObject().GetAttr("get_suptitle");
+        using var title = getSupTitle.Call();
+        await Assert.That(title.As<string>()).IsEqualTo("Quarterly revenue");
+    }
+
+    [Test]
+    public async Task UseConstrainedLayout_SetsTheLayoutEngine()
+    {
+        using var fig = _plt!.Figure();
+        fig.UseConstrainedLayout();
+
+        using var getEngine = fig.AsPyObject().GetAttr("get_layout_engine");
+        using var engine = getEngine.Call();
+        using var type = engine.GetAttr("__class__");
+        using var name = type.GetAttr("__name__");
+        await Assert.That(name.As<string>()).IsEqualTo("ConstrainedLayoutEngine");
+        await Assert.That(fig.SaveToPng(dpi: 30).Length).IsGreaterThan(0);
+    }
+
+    // ── Barh, reference lines, legend location (#210) ─────────────────────
+
+    private static long Count(Axes axes, string attribute)
+    {
+        using var items = axes.AsPyObject().GetAttr(attribute);
+        return items.Length;
+    }
+
+    [Test]
+    public async Task Barh_DrawsOneBarPerCategory()
+    {
+        using var fig = _plt!.Figure();
+        fig.Axes.Barh(PieCats, PieVals, color: "teal", label: "share");
+
+        await Assert.That(Count(fig.Axes, "patches")).IsEqualTo(4L);
+    }
+
+    [Test]
+    public async Task AxHLineAndAxVLine_AddReferenceLines()
+    {
+        using var fig = _plt!.Figure();
+        fig.Axes.Plot(X5, Y5);
+        fig.Axes.AxHLine(10, color: "red", lineStyle: "--", label: "threshold");
+        fig.Axes.AxVLine(3);
+
+        await Assert.That(Count(fig.Axes, "lines")).IsEqualTo(3L);
+    }
+
+    [Test]
+    public async Task Legend_AtALocation_IsPlacedThere()
+    {
+        using var fig = _plt!.Figure();
+        fig.Axes.Plot(X5, Y5, label: "squares");
+        fig.Axes.Legend("upper left");
+
+        using var getLegend = fig.Axes.AsPyObject().GetAttr("get_legend");
+        using var legend = getLegend.Call();
+        using var loc = legend.GetAttr("_loc");
+        await Assert.That(loc.As<int>()).IsEqualTo(2); // matplotlib's code for "upper left"
+    }
 }
