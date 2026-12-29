@@ -102,6 +102,15 @@ previously published version, and the build fails on an unintended breaking API 
   or fall back to its default. The call now reports one argument fewer.
   ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
 
+### Fixed
+
+- **`PyTorchTensor.FromArray` freed memory twice when torch could not be used.** When `import
+  torch` failed, or `torch.from_dlpack` was missing, the DLPack capsule was released (which
+  frees the pin and the native tensor block) and then both were freed again, corrupting the
+  heap. Torch is now looked up before anything is allocated, and once the capsule exists it
+  alone frees them. An unsupported element type also no longer leaks a pinned array.
+  ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+
 ## [1.4.0] — 2026-11-11
 
 ### Added
