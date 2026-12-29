@@ -5,7 +5,7 @@
     <OutputType>Library</OutputType>
     <RootNamespace>PyDotNet.Matplotlib</RootNamespace>
     <AssemblyName>PyDotNet.Matplotlib</AssemblyName>
-    <Description>Matplotlib bindings for PyDotNet — render figures to PNG/SVG byte arrays from any .NET thread using the headless Agg backend.</Description>
+    <Description>Matplotlib bindings for PyDotNet — render figures to PNG, SVG or PDF byte arrays from any .NET thread using the headless Agg backend.</Description>
     <PackageTags>python;matplotlib;plotting;charts;interop;dotnet;png;svg;headless</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsPackable>true</IsPackable>

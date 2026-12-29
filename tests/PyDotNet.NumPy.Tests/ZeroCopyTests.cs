@@ -156,4 +156,104 @@ public sealed class ZeroCopyTests
         await Assert.That(sum.AsSpan<float>()[0]).IsEqualTo(5f);
         await Assert.That(sum.AsSpan<float>()[2]).IsEqualTo(9f);
     }
+
+    // ── FromMemory: pin lifetime (#196) ───────────────────────────────────
+
+    [Test]
+    public async Task FromMemory_ViewOutlivesTheArray_StaysPinnedUntilReleased()
+    {
+        // The pin used to be released when the NdArray was disposed, while a view taken
+        // from it still pointed at the memory, free for the GC to move.
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        using var manager = new CountingManager<double>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+
+        var arr = np.FromMemory(manager.Memory, [2, 3]);
+        var view = arr.Reshape(6);
+        await Assert.That(manager.Outstanding).IsEqualTo(1);
+
+        arr.Dispose();
+        await Assert.That(manager.Outstanding).IsEqualTo(1);
+        await Assert.That(view.Sum()).IsEqualTo(21.0);
+
+        view.Dispose();
+        await Assert.That(manager.Outstanding).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task FromMemory_Disposed_Unpins()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        using var manager = new CountingManager<float>([1f, 2f]);
+
+        using (var arr = np.FromMemory(manager.Memory))
+        {
+            await Assert.That(manager.Outstanding).IsEqualTo(1);
+        }
+
+        await Assert.That(manager.Outstanding).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task FromMemory_Bool_RoundTrips()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        bool[] data = [true, false, true];
+        using var arr = np.FromMemory<bool>(data.AsMemory());
+
+        await Assert.That(arr.DType).IsEqualTo(NumpyDType.Bool);
+        await Assert.That(arr.Sum()).IsEqualTo(2.0);
+    }
+
+    [Test]
+    public async Task Import_DefinesNothingInMain()
+    {
+        // Import used to define a ctypes helper, _pdn_from_ptr, in the user's __main__.
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        using var leaked = interp.Evaluate(
+            "[n for n in dir(__import__('__main__')) if n.startswith('_pdn')]");
+
+        await Assert.That(leaked.Length).IsEqualTo(0L);
+    }
+
+    /// <summary>Memory whose pins are counted, to see when NumPy releases them.</summary>
+    private sealed class CountingManager<T>(T[] data) : System.Buffers.MemoryManager<T>
+        where T : unmanaged
+    {
+        private System.Runtime.InteropServices.GCHandle _handle;
+
+        public int Outstanding { get; private set; }
+
+        public override Span<T> GetSpan() => data;
+
+        public override unsafe System.Buffers.MemoryHandle Pin(int elementIndex = 0)
+        {
+            if (Outstanding++ == 0)
+            {
+                _handle = System.Runtime.InteropServices.GCHandle.Alloc(data, System.Runtime.InteropServices.GCHandleType.Pinned);
+            }
+
+            var pointer = (T*)_handle.AddrOfPinnedObject() + elementIndex;
+            return new System.Buffers.MemoryHandle(pointer, default, this);
+        }
+
+        public override void Unpin()
+        {
+            if (--Outstanding == 0)
+            {
+                _handle.Free();
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (_handle.IsAllocated)
+            {
+                _handle.Free();
+            }
+        }
+    }
 }

@@ -10,6 +10,8 @@
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
     <!-- Disable XML doc warnings and underscore naming rule (test convention). -->
     <NoWarn>$(NoWarn);CS1591;CA1707;TUnitAssertions0005</NoWarn>
+    <!-- ZeroCopyTests counts pins with a MemoryManager, which hands out pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

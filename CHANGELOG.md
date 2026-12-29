@@ -112,6 +112,22 @@ previously published version, and the build fails on an unintended breaking API 
   `PyTorchTensor` had no operators. It now has `+ - * /` (tensor or scalar on either side)
   and unary `-`, with `Add`, `Subtract`, `Multiply` and `Divide` overloads taking a scalar.
   ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **Matplotlib figures were never closed.** Figures are created through `plt.subplots`,
+  which registers them with pyplot's figure manager, and nothing called `plt.close`, so every
+  figure stayed alive for the life of the process (and Matplotlib warns past 20). `Figure.Dispose`
+  now closes it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
+- **`Figure.Tight()` ignored a failed `tight_layout`**, leaving the Python error set for the
+  next call; it now throws it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
+- **`NumpyModule.FromMemory` unpinned memory NumPy could still reach.** The pin was released
+  when the `NdArray` was disposed, so a view or Python reference taken from the array kept
+  pointing at memory the GC was free to move. The memory is now lent through a `memoryview`
+  that owns the pin (it's the array's `base`), so it stays pinned until NumPy releases the
+  last reference. `NumpyModule.Import` also no longer defines a ctypes helper in `__main__`.
+  ([#196](https://github.com/zcsizmadia/PyDotNet/issues/196))
+- **`NdArray.Shape`, `Rank`, `ElementCount`, `DType` and `IsContiguous` threw on read-only
+  arrays**, such as every `BroadcastTo` result, and on datetime64 or non-native byte order:
+  they were read through DLPack, which refuses those. They're now read from the array's own
+  attributes; dtypes the enum doesn't name report `NumpyDType.Unknown`. ([#196](https://github.com/zcsizmadia/PyDotNet/issues/196))
 - **`PyTorchTensor.FromArray` freed memory twice when torch could not be used.** When `import
   torch` failed, or `torch.from_dlpack` was missing, the DLPack capsule was released (which
   frees the pin and the native tensor block) and then both were freed again, corrupting the
