@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: more plot options.** `LineOptions` (markers, marker size, line width,
+  alpha), `BarOptions` (`Bottom` for stacked bars, `Width`) and `ErrorBarOptions` (`XErr`,
+  `CapSize`) overloads of `Plot`, `Bar` and `ErrorBar`; `Axes.Stackplot` and `Violinplot`;
+  `SetXTicks`/`SetYTicks` with labels and rotation, and `RotateXTickLabels`; and
+  `Figure.Call`/`Axes.Call` for any method the wrappers don't cover. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
+
 - **DataFrames: common verbs and Arrow input.** `DataFrame.Unique`, `DropNulls`,
   `FillNull(string)`, `Rename(mapping)` and `WithColumn`; `Concat` and `FromArrow` on
   `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.

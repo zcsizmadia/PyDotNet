@@ -74,6 +74,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `UseConstrainedLayout()` | Switches to the constrained layout engine, which keeps labels, titles and legends from overlapping on every render. |
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
 | `AsPyObject()` | The underlying `matplotlib.figure.Figure`, for anything not wrapped. Don't dispose it. |
+| `Call(method, args, kwargs?)` | Call any `Figure` method by name; dispose the returned object. |
 | `Dispose()` | Closes the figure (`plt.close(fig)`), so pyplot no longer holds it, and releases it. |
 
 ### `Axes`
@@ -83,15 +84,20 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | Member | Python equivalent | Description |
 |--------|-------------------|-------------|
 | `Plot(x, y, color?, label?, lineStyle?)` | `ax.plot(x, y, ...)` | Line chart. |
+| `Plot(x, y, LineOptions)` | `ax.plot(x, y, ...)` | Line chart with `Marker`, `MarkerSize`, `LineStyle`, `LineWidth`, `Color`, `Label` and `Alpha`. |
 | `Plot(DateTime[] x, y, ...)` | `ax.plot(dates, y, ...)` | Line chart over dates. Values are plotted at their wall-clock time, whatever their `Kind`; convert to one time zone first. |
 | `SetXDateFormat(format)` | `xaxis.set_major_formatter(DateFormatter(...))` | Date labels, as a `strftime` format such as `%Y-%m-%d`. |
 | `Scatter(x, y, color?, label?)` | `ax.scatter(x, y, ...)` | Scatter chart. |
 | `Bar(categories, values, color?, label?)` | `ax.bar(cats, vals, ...)` | Bar chart with string category labels. |
+| `Bar(categories, values, BarOptions)` | `ax.bar(cats, vals, bottom=..., ...)` | Bar chart with `Bottom` (to stack on another series), `Width`, `Color` and `Label`. |
 | `Barh(categories, values, color?, label?)` | `ax.barh(cats, vals, ...)` | Horizontal bar chart, categories on the Y axis. |
 | `AxHLine(y, color?, lineStyle?, label?)` / `AxVLine(x, ...)` | `ax.axhline(...)` / `ax.axvline(...)` | A horizontal or vertical reference line across the axes. |
 | `Hist(values, bins, color?, label?)` | `ax.hist(vals, bins=...)` | Histogram. |
 | `FillBetween(x, y1, y2, alpha?, color?, label?)` | `ax.fill_between(...)` | Shaded area between two curves. |
 | `ErrorBar(x, y, yErr, fmt?, color?, label?)` | `ax.errorbar(...)` | Points with symmetric error bars. |
+| `ErrorBar(x, y, ErrorBarOptions)` | `ax.errorbar(...)` | Error bars with `YErr` and/or `XErr`, `Format`, `CapSize`, `Color` and `Label`. |
+| `Stackplot(x, series, labels?)` | `ax.stackplot(...)` | Stacked area chart, one layer per series. |
+| `Violinplot(data, labels?, showMedians?)` | `ax.violinplot(...)` | One violin per array, at X positions 1, 2, …. |
 | `Imshow(data, colorMap?, aspect?)` | `ax.imshow(...)` | 2-D array as image / heatmap (`double[,]`). |
 | `Imshow(data, HeatmapOptions)` | `ax.imshow(...)` | Heatmap with `ColorMap`, `Aspect`, `VMin`/`VMax`, `Interpolation` and `Origin`; returns the `AxesImage` for `Figure.Colorbar`. |
 | `BoxPlot(data, labels)` | `ax.boxplot(...)` | Box-and-whisker plot. |
@@ -107,7 +113,10 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SetYLabel(string)` | `ax.set_ylabel(...)` | Y-axis label. |
 | `Legend()` | `ax.legend()` | Show legend for labelled series. |
 | `Legend(string location)` | `ax.legend(loc=...)` | Legend at `"upper left"`, `"lower right"`, `"best"`, … |
+| `SetXTicks(positions, labels?, rotation?)` / `SetYTicks(...)` | `ax.set_xticks(...)`, `set_xticklabels(...)` | Tick positions and labels, rotated by `rotation` degrees. |
+| `RotateXTickLabels(degrees)` | `ax.tick_params(axis='x', labelrotation=...)` | Rotate the existing X labels, such as long category names. |
 | `AsPyObject()` | — | The underlying `matplotlib.axes.Axes`, for anything not wrapped. Don't dispose it. |
+| `Call(method, args, kwargs?)` | `ax.<method>(...)` | Call any `Axes` method by name; dispose the returned object. |
 | `Grid(bool visible = true)` | `ax.grid(...)` | Toggle background grid. |
 | `SetXLim(double min, double max)` | `ax.set_xlim(...)` | X-axis display range. |
 | `SetYLim(double min, double max)` | `ax.set_ylim(...)` | Y-axis display range. |
@@ -152,6 +161,16 @@ fig.Axes.Bar(products, sales, color: "coral");
 fig.Axes.SetTitle("Fruit sales Q1");
 fig.Axes.SetYLabel("Units");
 byte[] png = fig.SaveToPng();
+```
+
+Stacked, with rotated labels:
+
+```csharp
+double[] online = [40, 30, 90];
+fig.Axes.Bar(products, sales, new BarOptions { Label = "Store" });
+fig.Axes.Bar(products, online, new BarOptions { Bottom = sales, Label = "Online" });
+fig.Axes.RotateXTickLabels(30);
+fig.Axes.Legend();
 ```
 
 ### Histogram
