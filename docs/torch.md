@@ -210,6 +210,36 @@ intermediates yourself.
 | `Tanh()` | `tanh()` |
 | `Softmax(int dim)` | `softmax(dim)` |
 
+#### dtype conversion
+
+| Member | Python equivalent | Description |
+|--------|-------------------|-------------|
+| `ToDtype(TensorDataType)` | `to(dtype)` | Converts to any `TensorDataType`. |
+| `Half()` | `half()` | Converts to `float16`. |
+
+#### Comparisons
+
+Named methods rather than operators, because C# `==` on a class means reference equality.
+Each takes a `double` or another tensor and returns a `bool` tensor.
+
+| Member | Python equivalent |
+|--------|-------------------|
+| `Greater` / `GreaterOrEqual` | `gt` / `ge` |
+| `Less` / `LessOrEqual` | `lt` / `le` |
+| `Equal` / `NotEqual` | `eq` / `ne` |
+
+#### Indexing
+
+| Member | Python equivalent | Description |
+|--------|-------------------|-------------|
+| `Narrow(dim, start, length)` | `narrow(...)`, `t[:, a:b]` | A slice along one dimension; a view. |
+| `Select(dim, index)` | `select(...)`, `t[i]` | One entry along `dim`, which is removed; a view. |
+| `IndexSelect(dim, indices)` | `index_select(...)` | The entries at a 1-D integer tensor of indices; a copy. |
+| `Gather(dim, index)` | `gather(...)` | Values along `dim` at an integer tensor of the same rank. |
+| `MaskedSelect(mask)` | `masked_select(...)`, `t[mask]` | The elements where a `bool` mask is true, as 1-D. |
+| `TopK(k, dim = -1, largest = true)` | `topk(...)` | `(Values, Indices)` of the `k` largest or smallest, sorted; dispose both. |
+| `PyTorchTensor.Where(condition, x, y)` | `torch.where(...)` | `x` where the condition holds, else `y`. |
+
 #### Data access
 
 | Member | Description |
@@ -230,6 +260,8 @@ All factory methods are `static` and return a new owned tensor.
 | `Empty(interp, shape, dtype, requiresGrad)` | `torch.empty(...)` | Uninitialized tensor. |
 | `Full(interp, shape, fillValue, dtype)` | `torch.full(...)` | Constant-filled tensor. |
 | `Arange(interp, start, end, step)` | `torch.arange(...)` | Range tensor with given step (`float`). |
+| `Arange(interp, end)` | `torch.arange(end)` | `int64` tensor `[0, end)`. |
+| `Arange(interp, start, end, step, dtype)` | `torch.arange(..., dtype=)` | Integer range with an explicit dtype; required so `Arange(interp, 0, 10)` stays `float32`. |
 | `Linspace(interp, start, end, steps)` | `torch.linspace(...)` | Linearly spaced tensor with `steps` elements. |
 | `Cat(interp, tensors[], dim)` | `torch.cat(...)` | Concatenate tensors along an existing dimension. |
 | `Stack(interp, tensors[], dim)` | `torch.stack(...)` | Stack tensors along a new dimension. |
@@ -267,9 +299,9 @@ All factory methods are `static` and return a new owned tensor.
 
 ## Python API coverage
 
-~55 of the ~700 methods on `torch.Tensor` are wrapped.
+~70 of the ~700 methods on `torch.Tensor` are wrapped.
 
-**Notable gaps:** index/slice access (`tensor[i, j]`), in-place (`_`-suffixed) variants, `topk`, `gather`, `scatter`, model loading and inference, bfloat16, and sparse tensor operations.
+**Notable gaps:** a `tensor[i, j]` indexer and strided slices, in-place (`_`-suffixed) variants, `scatter`, model loading and inference, bfloat16, and sparse tensor operations.
 
 ## Supported frameworks
 
