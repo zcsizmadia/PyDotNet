@@ -567,6 +567,161 @@ public sealed class NdArray : IDisposable
         return new NdArray(fn.Call(s));
     }
 
+    // ── Comparisons and boolean masks ─────────────────────────────────────
+    //
+    // Comparisons are named methods rather than operators: C# == and != on a reference type
+    // mean reference equality, and overloading them to return an array would break that.
+
+    /// <summary>Element-wise <c>a &gt; other</c>; a <c>bool</c> array.</summary>
+    public NdArray Greater(NdArray other) => Binary("__gt__", other);
+
+    /// <summary>Element-wise <c>a &gt; value</c>; a <c>bool</c> array.</summary>
+    public NdArray Greater(double value) => Binary("__gt__", value);
+
+    /// <summary>Element-wise <c>a &gt;= other</c>; a <c>bool</c> array.</summary>
+    public NdArray GreaterOrEqual(NdArray other) => Binary("__ge__", other);
+
+    /// <summary>Element-wise <c>a &gt;= value</c>; a <c>bool</c> array.</summary>
+    public NdArray GreaterOrEqual(double value) => Binary("__ge__", value);
+
+    /// <summary>Element-wise <c>a &lt; other</c>; a <c>bool</c> array.</summary>
+    public NdArray Less(NdArray other) => Binary("__lt__", other);
+
+    /// <summary>Element-wise <c>a &lt; value</c>; a <c>bool</c> array.</summary>
+    public NdArray Less(double value) => Binary("__lt__", value);
+
+    /// <summary>Element-wise <c>a &lt;= other</c>; a <c>bool</c> array.</summary>
+    public NdArray LessOrEqual(NdArray other) => Binary("__le__", other);
+
+    /// <summary>Element-wise <c>a &lt;= value</c>; a <c>bool</c> array.</summary>
+    public NdArray LessOrEqual(double value) => Binary("__le__", value);
+
+    /// <summary>Element-wise <c>a == other</c> (<c>numpy.equal</c>); a <c>bool</c> array.</summary>
+    public NdArray Equal(NdArray other) => Binary("__eq__", other);
+
+    /// <summary>Element-wise <c>a == value</c>; a <c>bool</c> array.</summary>
+    public NdArray Equal(double value) => Binary("__eq__", value);
+
+    /// <summary>Element-wise <c>a != other</c> (<c>numpy.not_equal</c>); a <c>bool</c> array.</summary>
+    public NdArray NotEqual(NdArray other) => Binary("__ne__", other);
+
+    /// <summary>Element-wise <c>a != value</c>; a <c>bool</c> array.</summary>
+    public NdArray NotEqual(double value) => Binary("__ne__", value);
+
+    /// <summary>
+    /// Element-wise AND (<c>a &amp; b</c>): logical AND for <c>bool</c> masks, bitwise for
+    /// integers.
+    /// </summary>
+    public NdArray BitwiseAnd(NdArray other) => Binary("__and__", other);
+
+    /// <summary>
+    /// Element-wise OR (<c>a | b</c>): logical OR for <c>bool</c> masks, bitwise for integers.
+    /// </summary>
+    public NdArray BitwiseOr(NdArray other) => Binary("__or__", other);
+
+    /// <summary>
+    /// Element-wise NOT (<c>~a</c>): logical NOT for a <c>bool</c> mask, bitwise complement
+    /// for integers.
+    /// </summary>
+    public NdArray OnesComplement()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("__invert__");
+        return new NdArray(fn.Call());
+    }
+
+    /// <summary>Element-wise AND of two masks; see <see cref="BitwiseAnd"/>.</summary>
+    public static NdArray operator &(NdArray left, NdArray right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.BitwiseAnd(right);
+    }
+
+    /// <summary>Element-wise OR of two masks; see <see cref="BitwiseOr"/>.</summary>
+    public static NdArray operator |(NdArray left, NdArray right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.BitwiseOr(right);
+    }
+
+    /// <summary>Element-wise NOT of a mask; see <see cref="OnesComplement"/>.</summary>
+    public static NdArray operator ~(NdArray operand)
+    {
+        ArgumentNullException.ThrowIfNull(operand);
+        return operand.OnesComplement();
+    }
+
+    /// <summary>Whether any element is true (non-zero) (<c>a.any()</c>).</summary>
+    public bool Any()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("any");
+        using var result = fn.Call();
+        return result.As<bool>();
+    }
+
+    /// <summary>Whether every element is true (non-zero) (<c>a.all()</c>).</summary>
+    public bool All()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("all");
+        using var result = fn.Call();
+        return result.As<bool>();
+    }
+
+    /// <summary>The number of true (non-zero) elements (<c>numpy.count_nonzero</c>).</summary>
+    public long CountNonzero()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var asType = _obj.GetAttr("astype");
+        using var asBool = asType.Call("bool");
+        using var sum = asBool.GetAttr("sum");
+        using var result = sum.Call();
+        return result.As<long>();
+    }
+
+    /// <summary>
+    /// The elements where <paramref name="mask"/> is true (<c>a[mask]</c>), as a new 1-D
+    /// array in row-major order.
+    /// </summary>
+    /// <param name="mask">A <c>bool</c> array of the same shape, e.g. from <see cref="Greater(double)"/>.</param>
+    public NdArray Select(NdArray mask)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("__getitem__");
+        return new NdArray(fn.Call(mask._obj));
+    }
+
+    /// <summary>
+    /// Sets the elements where <paramref name="mask"/> is true to <paramref name="value"/>
+    /// (<c>a[mask] = value</c>), in place. The array must be writable.
+    /// </summary>
+    /// <param name="mask">A <c>bool</c> array of the same shape.</param>
+    /// <param name="value">The value to assign.</param>
+    public void SetWhere(NdArray mask, double value)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("__setitem__");
+        using var _ = fn.Call(mask._obj, value);
+    }
+
+    private NdArray Binary(string dunder, NdArray other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr(dunder);
+        return new NdArray(fn.Call(other._obj));
+    }
+
+    private NdArray Binary(string dunder, double value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr(dunder);
+        return new NdArray(fn.Call(value));
+    }
+
     // ── Interop ───────────────────────────────────────────────────────────
 
     /// <summary>

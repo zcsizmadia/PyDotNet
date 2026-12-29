@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **NumPy: comparisons and boolean masks.** `NdArray.Greater`, `GreaterOrEqual`, `Less`,
+  `LessOrEqual`, `Equal` and `NotEqual` (with an array or a scalar) return `bool` masks;
+  `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and
+  `Select(mask)` and `SetWhere(mask, value)` read and write through them (`a[mask]`,
+  `a[mask] = value`). ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
+
 - **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
   - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and
     `IArrowArrayStream`.
