@@ -23,6 +23,10 @@ previously published version, and the build fails on an unintended breaking API 
   `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.
   ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
 
+- **Hosting: Python logging forwarded to `ILogger`.** With `ForwardPythonLogging`, records
+  from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
+  levels and the exception info as a `PythonException`. `PythonLoggingMinimumLevel` sets the
+  lowest level forwarded. ([#211](https://github.com/zcsizmadia/PyDotNet/issues/211))
 - **Matplotlib: colour bars, heatmap options and date axes.** `Axes.Imshow(data,
   HeatmapOptions)` takes `VMin`/`VMax`, `Interpolation` and `Origin` and returns an
   `AxesImage`, which `Figure.Colorbar` takes; `Axes.Plot(DateTime[], double[])` plots a

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using PyDotNet.Runtime;
 
 namespace PyDotNet.Extensions.Hosting;
@@ -116,6 +117,26 @@ public sealed class PyDotNetOptions
     /// numbers. Pre-release and local tags are ignored. Extras and markers aren't accepted.
     /// </remarks>
     public IList<string> RequiredPackages { get; set; } = [];
+
+    /// <summary>
+    /// Whether records from Python's <c>logging</c> module are forwarded to the host's
+    /// <c>ILogger</c>, under categories <c>python.&lt;logger name&gt;</c>. Defaults to
+    /// <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// A handler is added to Python's root logger at startup and removed at shutdown.
+    /// Records logged before startup, or after shutdown begins, are not forwarded. The handler runs
+    /// with the GIL held, so it suits logger providers that queue rather than write
+    /// synchronously, such as the console provider.
+    /// </remarks>
+    public bool ForwardPythonLogging { get; set; }
+
+    /// <summary>
+    /// The lowest level forwarded when <see cref="ForwardPythonLogging"/> is on. Defaults to
+    /// <c>Information</c> (Python's <c>INFO</c>). Python's root logger is lowered to this
+    /// level if it is higher; the host's logging filters still apply on top.
+    /// </summary>
+    public LogLevel PythonLoggingMinimumLevel { get; set; } = LogLevel.Information;
 
     /// <summary>
     /// Converts to the immutable runtime form. Called once, at startup.
