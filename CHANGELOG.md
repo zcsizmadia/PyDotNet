@@ -120,6 +120,27 @@ previously published version, and the build fails on an unintended breaking API 
   heap. Torch is now looked up before anything is allocated, and once the capsule exists it
   alone frees them. An unsupported element type also no longer leaks a pinned array.
   ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **The Arrow batch reader stopped at the first empty batch.** The end of an Arrow C
+  stream is a released array, but `ArrowBatchReader` also stopped at a zero-row batch, which
+  producers may emit anywhere (pyarrow does for a table with an empty chunk), and silently
+  dropped every batch after it. A producer error also looked like the end of the stream; it
+  now throws `InvalidOperationException` with the producer's message. ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
+- **Polars string columns could not be read.** Polars exports strings in the Arrow view
+  layout (`"vu"`), which parsed as `Unknown`, so `GetStringColumn` threw. The new
+  `ColumnDType.StringView` (and `BinaryView`) values cover it, and `GetStringColumn` reads it.
+  `GetStringColumn` now also checks the validity bitmap, returning `""` for nulls in every
+  layout. ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
+- **`RecordBatch.GetColumn<T>` reinterpreted any column as any type.** Reading an `int64`
+  column as `int`, or a bit-packed boolean column at all, returned garbage. It now throws
+  unless `T` matches the column's type, naming the type to use. Temporal columns (read as
+  `int` or `long`) and float16 (read as `Half`) keep working. ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
+- **`Series.ToArray<T>` did the same.** An integer column with nulls converts to `float64`,
+  and reading it as `long` reinterpreted the bits; it now throws and says to read `double`.
+  ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
+- **`DataFrameJoinType.FullOuter` returned an extra key column on Polars** (`key` and
+  `key_right`), unlike pandas. Polars full joins now coalesce the key. ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
+- **`DataFrame.RowCount` returned 0 when the shape couldn't be read**, hiding the Python
+  error; it now throws it. ([#195](https://github.com/zcsizmadia/PyDotNet/issues/195))
 
 ## [1.4.0] — 2026-11-11
 

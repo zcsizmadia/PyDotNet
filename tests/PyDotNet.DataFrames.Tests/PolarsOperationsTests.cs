@@ -144,6 +144,11 @@ public sealed class PolarsOperationsTests
         using var joined = sales.Join(regions, "region", DataFrameJoinType.FullOuter);
 
         await Assert.That(joined.RowCount).IsEqualTo(6L);
+
+        // One key column, as on pandas: polars keeps "region_right" too unless told to
+        // coalesce (#195).
+        await Assert.That(joined.Columns.Contains("region_right")).IsFalse();
+        await Assert.That(joined.Columns.Count(c => c == "region")).IsEqualTo(1);
     }
 
     [Test]

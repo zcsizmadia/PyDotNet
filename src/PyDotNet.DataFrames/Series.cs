@@ -36,9 +36,15 @@ public sealed class Series : IDisposable
     /// <summary>
     /// Copies all values into a managed array.
     /// Calls <c>.to_numpy()</c> internally and reads via the Python buffer protocol.
-    /// Supported for numeric column types (int8–int64, uint8–uint64, float32, float64).
+    /// Supported for numeric column types (int8–int64, uint8–uint64, float16–float64), bool,
+    /// and datetime64 / timedelta64 read as <c>long</c>.
     /// </summary>
     /// <typeparam name="T">Unmanaged element type matching the column's dtype.</typeparam>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> doesn't match the dtype <c>to_numpy()</c> produced. An integer
+    /// column with nulls converts to <c>float64</c>, with the nulls as NaN, so read it as
+    /// <c>double</c>.
+    /// </exception>
     public T[] ToArray<T>()
         where T : unmanaged
     {
@@ -46,8 +52,47 @@ public sealed class Series : IDisposable
 
         using var toNumpy = _obj.GetAttr("to_numpy");
         using var arr = toNumpy.Call();
+
+        using (var dtype = arr.GetAttr("dtype"))
+        {
+            using var kindObj = dtype.GetAttr("kind");
+            using var sizeObj = dtype.GetAttr("itemsize");
+            var kind = kindObj.As<string>();
+            var size = sizeObj.As<int>();
+            if (!Matches<T>(kind, size))
+            {
+                var hint = kind == "f" && ExpectedKind<T>() is "i" or "u"
+                    ? " An integer column with nulls converts to float64, with the nulls as NaN; read it as double."
+                    : string.Empty;
+                throw new InvalidOperationException(
+                    $"The series converts to a NumPy {dtype} array, which can't be read as {typeof(T).Name}.{hint}");
+            }
+        }
+
         using var buf = arr.AsBuffer();
         return buf.AsSpan<T>().ToArray();
+    }
+
+    // NumPy dtype kind for T: i signed, u unsigned, f float, b bool.
+    private static string? ExpectedKind<T>() => typeof(T) switch
+    {
+        var t when t == typeof(sbyte) || t == typeof(short) || t == typeof(int) || t == typeof(long) => "i",
+        var t when t == typeof(byte) || t == typeof(ushort) || t == typeof(uint) || t == typeof(ulong) => "u",
+        var t when t == typeof(Half) || t == typeof(float) || t == typeof(double) => "f",
+        var t when t == typeof(bool) => "b",
+        _ => null,
+    };
+
+    private static unsafe bool Matches<T>(string kind, int itemSize)
+        where T : unmanaged
+    {
+        if (itemSize != sizeof(T))
+        {
+            return false;
+        }
+
+        // datetime64 and timedelta64 are int64 counts underneath.
+        return kind == ExpectedKind<T>() || (kind is "M" or "m" && typeof(T) == typeof(long));
     }
 
     /// <summary>
