@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Hosting: required packages, preloaded modules, and option validation at startup.**
+  `RequiredPackages` (such as `numpy>=2,<3`) are checked through `importlib.metadata` and
+  `PreloadModules` are imported when the host starts; either failing fails startup, and the
+  versions found appear in the health check and `PyDotNetStartupReport`. `PyDotNetOptions` is
+  validated at startup too (`ValidateOnStart`), reporting every bad setting by name. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
+
 - **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
   - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and
     `IArrowArrayStream`.

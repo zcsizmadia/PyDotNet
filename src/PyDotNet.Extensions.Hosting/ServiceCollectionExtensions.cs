@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 using PyDotNet.Runtime;
 
@@ -114,6 +115,13 @@ public static class ServiceCollectionExtensions
         // out two hosted services.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, PyDotNetHostedService>());
+        services.TryAddSingleton<PyDotNetStartupReport>();
+
+        // Checked when the host starts, before any hosted service runs, so a bad setting
+        // fails startup naming the setting rather than surfacing at the first request.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<PyDotNetOptions>, PyDotNetOptionsValidator>());
+        _ = services.AddOptions<PyDotNetOptions>().ValidateOnStart();
 
         // Scoped: an interpreter is a cheap handle on the process-wide runtime, and a
         // scope is the granularity a request has. It is disposed with the scope, which is
