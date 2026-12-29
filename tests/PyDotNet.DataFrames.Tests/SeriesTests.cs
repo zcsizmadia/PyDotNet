@@ -96,4 +96,33 @@ public sealed class SeriesTests
 
         Assert.Throws<ObjectDisposedException>(() => _ = series.Length);
     }
+
+    // ── ToArray<T> dtype checks (#195) ────────────────────────────────────
+
+    [Test]
+    public async Task ToArray_IntColumnWithNulls_ThrowsAndSaysToReadDouble()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = DataFrame.FromPyObject(interp.Evaluate(
+            "__import__('pandas').DataFrame({'x': [1, None, 3]})"));
+        using var series = df["x"];
+
+        // to_numpy() gives float64 with NaN; reading it as long used to reinterpret the bits.
+        var ex = Assert.Throws<InvalidOperationException>(() => series.ToArray<long>());
+        await Assert.That(ex!.Message).Contains("read it as double");
+
+        var values = series.ToArray<double>();
+        await Assert.That(double.IsNaN(values[1])).IsTrue();
+    }
+
+    [Test]
+    public async Task ToArray_WrongWidth_Throws()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = MakeTestFrame(interp);
+        using var series = df["ints"];
+
+        Assert.Throws<InvalidOperationException>(() => series.ToArray<int>());
+        await Assert.That(series.ToArray<long>()[2]).IsEqualTo(30L);
+    }
 }

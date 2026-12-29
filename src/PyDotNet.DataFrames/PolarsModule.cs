@@ -96,9 +96,12 @@ public sealed class PolarsModule : IDisposable
 
     /// <summary>
     /// Calls <c>polars.read_json(path)</c> and returns the resulting DataFrame.
-    /// Polars uses JSON Lines format for streaming reads.
     /// </summary>
-    /// <param name="path">Path to the JSON or NDJSON file.</param>
+    /// <remarks>
+    /// The file must be a JSON array of records. Polars reads JSON Lines (NDJSON) with
+    /// <c>read_ndjson</c>, which this method does not call.
+    /// </remarks>
+    /// <param name="path">Path to a JSON file.</param>
     public DataFrame ReadJson(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

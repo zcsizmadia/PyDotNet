@@ -1,5 +1,6 @@
 using PyDotNet.DataFrames.Tests.Infrastructure;
 using PyDotNet.Runtime;
+using PyDotNet.Exceptions;
 
 namespace PyDotNet.DataFrames.Tests;
 
@@ -127,5 +128,18 @@ public sealed class DataFrameTests
 
         df.Dispose();
         df.Dispose(); // must not throw
+    }
+
+    // ── RowCount errors (#195) ────────────────────────────────────────────
+
+    [Test]
+    public async Task RowCount_WhenShapeCannotBeRead_Throws()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var notAFrame = DataFrame.FromPyObject(interp.Evaluate("object()"));
+
+        // Used to report 0 rows and clear the error.
+        var ex = Assert.Throws<PythonException>(() => _ = notAFrame.RowCount);
+        await Assert.That(ex!.Message).Contains("shape");
     }
 }

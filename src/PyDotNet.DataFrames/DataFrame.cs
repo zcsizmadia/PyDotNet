@@ -82,6 +82,7 @@ public sealed class DataFrame : IDisposable
     }
 
     /// <summary>Number of rows. Read from <c>df.shape[0]</c>.</summary>
+    /// <exception cref="PythonException">Reading the shape failed.</exception>
     public long RowCount
     {
         get
@@ -92,8 +93,7 @@ public sealed class DataFrame : IDisposable
             var shapeAttr = NativeMethods.PyObject_GetAttrString(_obj.Handle, "shape");
             if (shapeAttr == IntPtr.Zero)
             {
-                NativeMethods.PyErr_Clear();
-                return 0;
+                throw PythonException.FetchCurrentException();
             }
 
             try
@@ -101,8 +101,7 @@ public sealed class DataFrame : IDisposable
                 var item = NativeMethods.PySequence_GetItem(shapeAttr, 0);
                 if (item == IntPtr.Zero)
                 {
-                    NativeMethods.PyErr_Clear();
-                    return 0;
+                    throw PythonException.FetchCurrentException();
                 }
 
                 try
@@ -827,10 +826,16 @@ public sealed class DataFrame : IDisposable
         }
         else
         {
+            // A polars full join keeps both key columns (key, key_right) unless asked to
+            // coalesce them; pandas returns one. Coalescing keeps the backends alike.
+            var kwargs = new Dictionary<string, object?> { ["on"] = on, ["how"] = how };
+            if (how == "full")
+            {
+                kwargs["coalesce"] = true;
+            }
+
             using var fn = _obj.GetAttr("join");
-            using var result = fn.Call(
-                [other._obj],
-                new Dictionary<string, object?> { ["on"] = on, ["how"] = how });
+            using var result = fn.Call([other._obj], kwargs);
             return FromPyObject(result);
         }
     }
