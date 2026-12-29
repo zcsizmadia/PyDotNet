@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: common verbs and Arrow input.** `DataFrame.Unique`, `DropNulls`,
+  `FillNull(string)`, `Rename(mapping)` and `WithColumn`; `Concat` and `FromArrow` on
+  `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.
+  ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
+
 - **Hosting: Python logging forwarded to `ILogger`.** With `ForwardPythonLogging`, records
   from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
   levels and the exception info as a `PythonException`. `PythonLoggingMinimumLevel` sets the

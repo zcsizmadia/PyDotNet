@@ -40,6 +40,8 @@ public sealed class DataFrame : IDisposable
     private IReadOnlyList<string>? _columns;
     private bool _disposed;
 
+    private static readonly string[] PandasStringDtypes = ["object", "string"];
+
     private DataFrame(PyObject obj)
     {
         _obj = obj;
@@ -418,6 +420,141 @@ public sealed class DataFrame : IDisposable
         {
             using var fn = _obj.GetAttr("fill_null");
             using var result = fn.Call(value);
+            return FromPyObject(result);
+        }
+    }
+
+    /// <summary>
+    /// Returns a new DataFrame with nulls in its <em>string</em> columns replaced by
+    /// <paramref name="value"/>; other columns are left as they are, on both backends.
+    /// </summary>
+    public DataFrame FillNull(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (IsPandas())
+        {
+            // fillna("x") would fill numeric columns too, turning them into object columns.
+            // Restrict it to the string columns, as Polars does by type.
+            using var selectDtypes = _obj.GetAttr("select_dtypes");
+            using var strings = selectDtypes.Call(
+                [], new Dictionary<string, object?> { ["include"] = PandasStringDtypes });
+            using var columns = strings.GetAttr("columns");
+            var fill = new Dictionary<string, object?>();
+            for (long i = 0; i < columns.Length; i++)
+            {
+                using var name = columns[i];
+                fill[name.As<string>()] = value;
+            }
+
+            using var fn = _obj.GetAttr("fillna");
+            using var result = fn.Call(fill);
+            return FromPyObject(result);
+        }
+        else
+        {
+            using var fn = _obj.GetAttr("fill_null");
+            using var result = fn.Call(value);
+            return FromPyObject(result);
+        }
+    }
+
+    /// <summary>
+    /// Returns a new DataFrame with columns renamed by <paramref name="mapping"/> (old name to
+    /// new name). Columns not named are kept.
+    /// </summary>
+    public DataFrame Rename(IReadOnlyDictionary<string, string> mapping)
+    {
+        ArgumentNullException.ThrowIfNull(mapping);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var pyMapping = mapping.ToDictionary(kv => kv.Key, kv => (object?)kv.Value);
+        using var fn = _obj.GetAttr("rename");
+        using var result = IsPandas()
+            ? fn.Call([], new Dictionary<string, object?> { ["columns"] = pyMapping })
+            : fn.Call(pyMapping);
+        return FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Returns a new DataFrame without the rows that have a null in any of
+    /// <paramref name="subset"/>, or in any column when none are given
+    /// (<c>dropna</c> / <c>drop_nulls</c>).
+    /// </summary>
+    /// <remarks>
+    /// pandas treats <c>NaN</c> as null, so it drops those rows too; Polars keeps a float
+    /// <c>NaN</c>, which isn't null there.
+    /// </remarks>
+    public DataFrame DropNulls(params string[] subset)
+    {
+        ArgumentNullException.ThrowIfNull(subset);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?> { ["subset"] = subset.Length == 0 ? null : subset };
+        using var fn = _obj.GetAttr(IsPandas() ? "dropna" : "drop_nulls");
+        using var result = fn.Call([], kwargs);
+        return FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Returns a new DataFrame keeping the first of each set of duplicate rows, compared on
+    /// <paramref name="subset"/> or on every column when none are given, in the original
+    /// order (<c>drop_duplicates</c> / <c>unique(maintain_order=True)</c>).
+    /// </summary>
+    public DataFrame Unique(params string[] subset)
+    {
+        ArgumentNullException.ThrowIfNull(subset);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?>
+        {
+            ["subset"] = subset.Length == 0 ? null : subset,
+            ["keep"] = "first",
+        };
+
+        if (IsPandas())
+        {
+            using var fn = _obj.GetAttr("drop_duplicates");
+            using var result = fn.Call([], kwargs);
+            return FromPyObject(result);
+        }
+        else
+        {
+            kwargs["maintain_order"] = true;
+            using var fn = _obj.GetAttr("unique");
+            using var result = fn.Call([], kwargs);
+            return FromPyObject(result);
+        }
+    }
+
+    /// <summary>
+    /// Returns a new DataFrame with <paramref name="values"/> as column <paramref name="name"/>,
+    /// added at the end or replacing a column of that name. Rows are matched by position.
+    /// </summary>
+    /// <param name="name">The column name.</param>
+    /// <param name="values">A series of the same backend and length, such as a column of this or another frame.</param>
+    public DataFrame WithColumn(string name, Series values)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(values);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (IsPandas())
+        {
+            // By position: assigning the Series itself would align on the index labels.
+            using var toNumpy = values.PyObj.GetAttr("to_numpy");
+            using var array = toNumpy.Call();
+            using var fn = _obj.GetAttr("assign");
+            using var result = fn.Call([], new Dictionary<string, object?> { [name] = array });
+            return FromPyObject(result);
+        }
+        else
+        {
+            using var alias = values.PyObj.GetAttr("alias");
+            using var renamed = alias.Call(name);
+            using var fn = _obj.GetAttr("with_columns");
+            using var result = fn.Call(renamed);
             return FromPyObject(result);
         }
     }
