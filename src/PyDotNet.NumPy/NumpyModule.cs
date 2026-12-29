@@ -28,6 +28,7 @@ public sealed class NumpyModule : IDisposable
 {
     private readonly PyModule _np;
     private readonly PyObject _randomObj;
+    private readonly PyObject _linalgObj;
     private bool _disposed;
 
     private NumpyModule(PyModule np)
@@ -35,6 +36,8 @@ public sealed class NumpyModule : IDisposable
         _np = np;
         _randomObj = np.GetAttr("random");
         Random = new NumpyRandom(_randomObj);
+        _linalgObj = np.GetAttr("linalg");
+        Linalg = new NumpyLinalg(_linalgObj);
     }
 
     /// <summary>
@@ -52,6 +55,88 @@ public sealed class NumpyModule : IDisposable
 
     /// <summary>Access to <c>numpy.random</c> for random array generation.</summary>
     public NumpyRandom Random { get; }
+
+    /// <summary>Access to a subset of <c>numpy.linalg</c>.</summary>
+    public NumpyLinalg Linalg { get; }
+
+    // ── File I/O ──────────────────────────────────────────────────────────
+
+    /// <summary>Saves <paramref name="array"/> to a <c>.npy</c> file (<c>numpy.save</c>).</summary>
+    /// <param name="path">The file path. NumPy appends <c>.npy</c> if it has no such extension.</param>
+    /// <param name="array">The array.</param>
+    public void Save(string path, NdArray array)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(array);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var _ = _np.Call("save", [path, array.PyObject], new Dictionary<string, object?> { ["allow_pickle"] = false });
+    }
+
+    /// <summary>
+    /// Loads an array from a <c>.npy</c> file (<c>numpy.load(path, allow_pickle=False)</c>).
+    /// Pickled object arrays are refused, since unpickling a file can run code.
+    /// </summary>
+    public NdArray Load(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new NdArray(_np.Call("load", [path], new Dictionary<string, object?> { ["allow_pickle"] = false }));
+    }
+
+    /// <summary>
+    /// Saves several named arrays to one <c>.npz</c> file (<c>numpy.savez</c>, or
+    /// <c>numpy.savez_compressed</c> with <paramref name="compressed"/>).
+    /// </summary>
+    /// <param name="path">The file path. NumPy appends <c>.npz</c> if it has no such extension.</param>
+    /// <param name="arrays">The arrays, keyed by the names <see cref="LoadNpz"/> returns them under.</param>
+    /// <param name="compressed">Whether to compress the file.</param>
+    public void Savez(string path, IReadOnlyDictionary<string, NdArray> arrays, bool compressed = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(arrays);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = arrays.ToDictionary(kv => kv.Key, kv => (object?)(kv.Value ?? throw new ArgumentException($"Array '{kv.Key}' is null.", nameof(arrays))).PyObject);
+        using var _ = _np.Call(compressed ? "savez_compressed" : "savez", [path], kwargs);
+    }
+
+    /// <summary>
+    /// Loads every array in a <c>.npz</c> file (<c>numpy.load(path, allow_pickle=False)</c>),
+    /// keyed by name. The file is read fully and closed before this returns.
+    /// </summary>
+    public IReadOnlyDictionary<string, NdArray> LoadNpz(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var npz = _np.Call("load", [path], new Dictionary<string, object?> { ["allow_pickle"] = false });
+        var arrays = new Dictionary<string, NdArray>(StringComparer.Ordinal);
+        try
+        {
+            using var files = npz.GetAttr("files");
+            for (long i = 0; i < files.Length; i++)
+            {
+                using var key = files[i];
+                arrays[key.As<string>()] = new NdArray(npz[key]);
+            }
+        }
+        catch
+        {
+            foreach (var array in arrays.Values)
+            {
+                array.Dispose();
+            }
+
+            throw;
+        }
+        finally
+        {
+            using var close = npz.GetAttr("close");
+            using var _ = close.Call();
+        }
+
+        return arrays;
+    }
 
     // ── Factory methods ───────────────────────────────────────────────────
 
@@ -460,6 +545,7 @@ public sealed class NumpyModule : IDisposable
         }
 
         _disposed = true;
+        _linalgObj.Dispose();
         _randomObj.Dispose();
         _np.Dispose();
     }

@@ -17,6 +17,18 @@ public sealed class NumpyRandom
     }
 
     /// <summary>
+    /// Creates an independent generator (<c>numpy.random.default_rng(seed)</c>), the
+    /// recommended NumPy API: its state is its own, so seeded draws are reproducible
+    /// regardless of other generators or threads. Dispose it when done.
+    /// </summary>
+    /// <param name="seed">A seed for reproducible results, or <see langword="null"/> for fresh entropy.</param>
+    public NumpyRandomGenerator CreateGenerator(long? seed = null)
+    {
+        using var fn = _random.GetAttr("default_rng");
+        return new NumpyRandomGenerator(fn.Call(seed));
+    }
+
+    /// <summary>
     /// Sets the random seed for reproducible results (<c>numpy.random.seed</c>).
     /// </summary>
     public void Seed(int seed)

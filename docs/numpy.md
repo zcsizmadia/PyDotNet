@@ -111,6 +111,9 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `Unique(a)` | Sorted unique elements (`numpy.unique`). |
 | `Tile(a, reps)` | Repeat array along each axis (`numpy.tile`). |
 | `Random` | `NumpyRandom` sub-object. |
+| `Linalg` | `NumpyLinalg` sub-object (below). |
+| `Save(path, a)` / `Load(path)` | One array to and from a `.npy` file. `Load` refuses pickled object arrays (`allow_pickle=False`). |
+| `Savez(path, arrays, compressed)` / `LoadNpz(path)` | Several named arrays to and from a `.npz` file. |
 
 ### `NdArray`
 
@@ -151,6 +154,8 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `Select(mask)` | `a[mask]`: the selected elements as a new 1-D array. |
 | `SetWhere(mask, value)` | `a[mask] = value`, in place. |
 | `AsPyObject()` | Access the raw `PyObject` for advanced interop. |
+| `static FromPyObject(PyObject)` | Wraps an ndarray returned by raw Python calls, taking its own reference. |
+| `ToString()` | NumPy's repr, such as `array([0., 1., 2.])`. |
 
 ### `NumpyRandom`
 
@@ -167,6 +172,46 @@ Accessed via `NumpyModule.Random`.
 | `Poisson(shape, lam)` | Poisson distribution. |
 | `Choice(n, shape, replace)` | Random samples from `arange(n)`. |
 | `Permutation(n)` | Random permutation of `[0, n)`. |
+| `CreateGenerator(seed?)` | An independent `NumpyRandomGenerator` (below). |
+
+These draw from NumPy's legacy global state, shared by everything in the process. For
+reproducible results under concurrency, use a generator.
+
+### `NumpyRandomGenerator`
+
+`numpy.random.default_rng(seed)`: NumPy's recommended API. Each generator has its own state,
+so a seeded one gives the same draws whatever else is drawing. It isn't safe to share across
+threads at once; give each thread its own. Dispose it when done.
+
+```csharp
+using var rng = np.Random.CreateGenerator(seed: 42);
+using var noise = rng.Normal([1000], loc: 0, scale: 0.1);
+using var dice  = rng.Integers(1, 6, [10], NumpyDType.Int32, endpoint: true);
+rng.Shuffle(samples);   // in place
+```
+
+| Member | Description |
+|--------|-------------|
+| `Normal(shape, loc, scale)` / `Uniform(shape, low, high)` / `Random(shape)` | Normal, uniform, and [0, 1) floats. |
+| `Integers(low, high, shape, dtype, endpoint)` | Integers of an integer dtype; `endpoint` includes `high`. |
+| `Choice(n, shape, replace)` / `Permutation(n)` | Samples from, or a shuffle of, `[0, n)`. |
+| `Shuffle(NdArray)` | Shuffles along the first axis, in place. |
+
+### `NumpyLinalg`
+
+Accessed via `NumpyModule.Linalg`. A `LinAlgError` (a singular matrix, a decomposition that
+doesn't converge) is thrown as `NumpyLinAlgException`, with the Python exception inside.
+
+| Member | `numpy.linalg` | Returns |
+|--------|----------------|---------|
+| `Inv(a)` | `inv` | The inverse. |
+| `Solve(a, b)` | `solve` | `x` with `a @ x = b`. |
+| `Det(a)` / `Norm(a)` | `det` / `norm` | `double`. |
+| `Eigh(a)` | `eigh` | `(Values, Vectors)` of a symmetric matrix, values ascending. |
+| `Eig(a)` | `eig` | `(Values, Vectors)`; complex for a general matrix, which can't be read into .NET yet. |
+| `Svd(a)` | `svd(full_matrices=False)` | `(U, S, Vh)`, `S` descending. |
+| `Qr(a)` | `qr` | `(Q, R)`. |
+| `Lstsq(a, b)` | `lstsq(rcond=None)` | `(Solution, Rank)`. |
 
 ## Real-world examples
 

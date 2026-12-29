@@ -24,6 +24,12 @@ previously published version, and the build fails on an unintended breaking API 
   `SetXTicks`/`SetYTicks` with labels and rotation, and `RotateXTickLabels`; and
   `Figure.Call`/`Axes.Call` for any method the wrappers don't cover. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
 
+- **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
+  a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
+  `Inv`, `Solve`, `Det`, `Norm`, `Eig`, `Eigh`, `Svd`, `Qr` and `Lstsq`, throwing
+  `NumpyLinAlgException` for a `LinAlgError`; `Save`/`Load` and `Savez`/`LoadNpz` read and
+  write `.npy` and `.npz` files without unpickling; and `NdArray.FromPyObject` and
+  `ToString` (NumPy's repr). ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
 - **DataFrames: common verbs and Arrow input.** `DataFrame.Unique`, `DropNulls`,
   `FillNull(string)`, `Rename(mapping)` and `WithColumn`; `Concat` and `FromArrow` on
   `PolarsModule` and `PandasModule`, so `ArrowExport` output becomes a frame in one call.
