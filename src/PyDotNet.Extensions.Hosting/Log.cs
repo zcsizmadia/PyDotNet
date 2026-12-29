@@ -49,6 +49,11 @@ internal static partial class Log
     internal static partial void StartupChecksSkipped(this ILogger logger);
 
     [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "PyDotNet: the host's shutdown timeout ran out before the drain finished; it continues in the background, for up to {Timeout} or until the process exits. Set HostOptions.ShutdownTimeout above AsyncShutdownTimeout to let it finish.")]
+    internal static partial void DrainCutShort(this ILogger logger, TimeSpan timeout);
+
+    [LoggerMessage(
         Level = LogLevel.Information,
         Message = "PyDotNet: draining, allowing up to {Timeout} for in-flight Python work.")]
     internal static partial void Draining(this ILogger logger, TimeSpan timeout);

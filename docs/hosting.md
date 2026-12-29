@@ -154,9 +154,10 @@ the thread the host is stopping on, because the drain blocks. It happens only if
 service initialized the runtime: one initialized elsewhere (`InitializeOnStartup = false`,
 or already running when the host started) is left to its owner.
 
-The host's own shutdown timeout applies on top. If it is shorter than
-`AsyncShutdownTimeout` the host wins and the drain is cut short, so the two are worth
-setting together:
+The host's own shutdown timeout applies on top. If it runs out first, the service stops
+waiting, logs a warning that the drain was cut short, and returns so the host's other
+services can stop; the drain carries on in the background until it finishes or the process
+exits. To let it finish, set the host's timeout above `AsyncShutdownTimeout`:
 
 ```csharp
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(15));
@@ -198,6 +199,22 @@ is `WARNING`), so `INFO` records reach the handler at all. Things to know:
 - It runs with the GIL held, on the thread that logged. A provider that writes
   synchronously to a slow sink holds up every Python thread while it does; the console
   provider and most others queue instead.
+
+## Telemetry
+
+The core library emits traces and metrics through an `ActivitySource` and a `Meter`, both
+named `PyDotNet`: activities for imports, execution, evaluation and calls, and metrics for
+operation counts, errors, latency, runtime transitions, and active interpreters, objects and
+async operations. Nothing in the hosting package is needed to collect them:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddSource(PyRuntimeDiagnostics.ActivitySourceName))
+    .WithMetrics(m => m.AddMeter(PyRuntimeDiagnostics.MeterName));
+```
+
+See [Observability](observability.md) for every instrument, its unit and its tags. For
+Python's own `logging` output, see [Python logging](#python-logging) above.
 
 ## Health check
 
