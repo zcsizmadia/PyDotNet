@@ -14,21 +14,14 @@ internal sealed class PyDotNetOptionsValidator : IValidateOptions<PyDotNetOption
         ArgumentNullException.ThrowIfNull(options);
         var failures = new List<string>();
 
-        foreach (var module in options.PreloadModules)
+        if (options.PreloadModules.Any(string.IsNullOrWhiteSpace))
         {
-            if (string.IsNullOrWhiteSpace(module))
-            {
-                failures.Add("PreloadModules contains an empty module name.");
-            }
+            failures.Add("PreloadModules contains an empty module name.");
         }
 
-        foreach (var requirement in options.RequiredPackages)
-        {
-            if (!PackageRequirement.TryParse(requirement, out _, out var error))
-            {
-                failures.Add($"RequiredPackages: {error}");
-            }
-        }
+        failures.AddRange(options.RequiredPackages
+            .Select(r => PackageRequirement.TryParse(r, out _, out var error) ? null : $"RequiredPackages: {error}")
+            .OfType<string>());
 
         // The runtime settings only matter when this host initializes the runtime. Only the
         // checks that don't touch the file system run here: a validator runs on every read
