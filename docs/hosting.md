@@ -48,12 +48,15 @@ used without a rebuild — which is the setting most likely to differ between en
 }
 ```
 
-Every option is listed under [Virtual environments and
-isolation](virtual-environments.md), plus three that only mean something to a host:
+The interpreter and isolation options are described under [Virtual environments and
+isolation](virtual-environments.md). The rest are runtime settings a server cares about,
+and three that only mean something to a host:
 
 | Setting | Default | Effect |
 |---|---|---|
-| `InitializeOnStartup` | `true` | Set false when something else in the process owns initialization; the health check and injection still apply |
+| `ReleaseGilAfterInit` | `true` | Releases the GIL once initialization finishes, so thread-pool threads can each take it |
+| `MaximumConcurrentAsyncOperations` | 256 | How many Python async operations are admitted at once |
+| `InitializeOnStartup` | `true` | Set false when something else in the process owns initialization; the health check and injection still apply, and the host leaves shutdown to that owner |
 | `UseHostLogger` | `true` | Hands the host's `ILoggerFactory` to PyDotNet before `Initialize` |
 | `AsyncShutdownTimeout` | 30s | How long the drain waits for in-flight Python async work |
 
@@ -106,7 +109,9 @@ var python = scope.ServiceProvider.GetRequiredService<PyInterpreter>();
 An interpreter is a cheap handle on the process-wide runtime, so creating one per scope
 costs almost nothing. Resolving one before the host has started throws, because the runtime
 is not initialized yet — register hosted services that use Python **after** `AddPyDotNet`,
-and the host starts them in that order.
+and the host starts them in that order. That ordering holds only while the host starts its
+services one at a time, the default: with `HostOptions.ServicesStartConcurrently` set, a
+later service can run before the runtime is up.
 
 ## Startup and shutdown
 
@@ -117,7 +122,9 @@ discards everything, so without this that warning goes nowhere.
 
 **Shutdown** stops admitting Python async work, waits up to `AsyncShutdownTimeout` for
 in-flight operations to finish, and releases the runtime's managed resources. It runs off
-the thread the host is stopping on, because the drain blocks.
+the thread the host is stopping on, because the drain blocks. It happens only if the
+service initialized the runtime: one initialized elsewhere (`InitializeOnStartup = false`,
+or already running when the host started) is left to its owner.
 
 The host's own shutdown timeout applies on top. If it is shorter than
 `AsyncShutdownTimeout` the host wins and the drain is cut short, so the two are worth

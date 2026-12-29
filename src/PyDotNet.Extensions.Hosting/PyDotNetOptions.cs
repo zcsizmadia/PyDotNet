@@ -85,8 +85,8 @@ public sealed class PyDotNetOptions
     /// <summary>
     /// Whether the hosted service initializes the runtime at startup. Set to
     /// <see langword="false"/> when something else in the process already owns
-    /// initialization; the health check and dependency injection registrations still apply.
-    /// Defaults to <see langword="true"/>.
+    /// initialization; the health check and dependency injection registrations still apply,
+    /// and the host leaves shutdown to that owner too. Defaults to <see langword="true"/>.
     /// </summary>
     public bool InitializeOnStartup { get; set; } = true;
 

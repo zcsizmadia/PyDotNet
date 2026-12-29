@@ -104,6 +104,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **The hosted service shut down a runtime it didn't start.** With `InitializeOnStartup =
+  false`, the option for when something else owns the runtime, stopping the host still
+  drained and shut it down; so did a runtime already running when the host started. The
+  service now shuts down only a runtime it initialized. ([#198](https://github.com/zcsizmadia/PyDotNet/issues/198))
 - **`PyTorchTensor.FromArray` freed memory twice when torch could not be used.** When `import
   torch` failed, or `torch.from_dlpack` was missing, the DLPack capsule was released (which
   frees the pin and the native tensor block) and then both were freed again, corrupting the

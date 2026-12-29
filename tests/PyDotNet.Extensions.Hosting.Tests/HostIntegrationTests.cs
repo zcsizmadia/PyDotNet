@@ -88,6 +88,42 @@ public sealed class HostIntegrationTests
 
     [Test]
     [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Host_LeavesARuntimeItDidNotInitializeRunning(bool initializeOnStartup)
+    {
+        // The app owns the runtime. With InitializeOnStartup false the host used to shut it
+        // down anyway when it stopped (#198); with it true, the runtime was already running,
+        // so the host didn't initialize it either.
+        RequirePython();
+        PyRuntime.Initialize(new PyRuntimeOptions { ReleaseGilAfterInit = true });
+        try
+        {
+            using var host = Microsoft.Extensions.Hosting.Host
+                .CreateDefaultBuilder()
+                .ConfigureServices(services => services.AddPyDotNet(options =>
+                {
+                    options.InitializeOnStartup = initializeOnStartup;
+                    options.AsyncShutdownTimeout = TimeSpan.FromSeconds(5);
+                }))
+                .Build();
+
+            await host.StartAsync();
+            await host.StopAsync();
+
+            await Assert.That(PyRuntime.State).IsEqualTo(PyRuntimeState.Running);
+            using var interpreter = PyRuntime.CreateInterpreter();
+            using var result = interpreter.Evaluate("6 * 7");
+            await Assert.That(result.As<int>()).IsEqualTo(42);
+        }
+        finally
+        {
+            PyRuntime.Shutdown();
+        }
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task HealthCheck_ReportsUnhealthy_WhenTheRuntimeIsNotRunning()
     {
         // Runs after the host test has stopped the runtime, and does not need Python at
