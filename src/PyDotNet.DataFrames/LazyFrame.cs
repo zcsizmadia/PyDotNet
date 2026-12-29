@@ -1,3 +1,4 @@
+using PyDotNet.DataFrames.Internal;
 using PyDotNet.Exceptions;
 using PyDotNet.Types;
 
@@ -78,33 +79,23 @@ public sealed class LazyFrame : IDisposable
         ArgumentOutOfRangeException.ThrowIfZero(aggregations.Length);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var expressions = new List<PyObject>(aggregations.Length);
-        try
+        using var expressions = new PyObjectList(aggregations.Length);
+        using var polars = DataFrame.ImportPolars();
+        using var colFn = polars.GetAttr("col");
+        foreach (var aggregation in aggregations)
         {
-            using var polars = DataFrame.ImportPolars();
-            using var colFn = polars.GetAttr("col");
-            foreach (var aggregation in aggregations)
-            {
-                ArgumentException.ThrowIfNullOrWhiteSpace(aggregation.Column, nameof(aggregations));
-                using var column = colFn.Call(aggregation.Column);
-                using var aggFn = column.GetAttr(aggregation.PolarsName);
-                using var aggregated = aggFn.Call();
-                using var aliasFn = aggregated.GetAttr("alias");
-                expressions.Add(aliasFn.Call(aggregation.ResolvedAlias));
-            }
+            ArgumentException.ThrowIfNullOrWhiteSpace(aggregation.Column, nameof(aggregations));
+            using var column = colFn.Call(aggregation.Column);
+            using var aggFn = column.GetAttr(aggregation.PolarsName);
+            using var aggregated = aggFn.Call();
+            using var aliasFn = aggregated.GetAttr("alias");
+            expressions.Add(aliasFn.Call(aggregation.ResolvedAlias));
+        }
 
-            using var groupByFn = _obj.GetAttr("group_by");
-            using var grouped = groupByFn.Call([keys], new Dictionary<string, object?> { ["maintain_order"] = true });
-            using var aggFnAll = grouped.GetAttr("agg");
-            return new LazyFrame(aggFnAll.Call([expressions]));
-        }
-        finally
-        {
-            foreach (var expression in expressions)
-            {
-                expression.Dispose();
-            }
-        }
+        using var groupByFn = _obj.GetAttr("group_by");
+        using var grouped = groupByFn.Call([keys], new Dictionary<string, object?> { ["maintain_order"] = true });
+        using var aggFnAll = grouped.GetAttr("agg");
+        return new LazyFrame(aggFnAll.Call([expressions]));
     }
 
     /// <summary>Joins with <paramref name="other"/> on the column <paramref name="on"/> (<c>join</c>).</summary>
