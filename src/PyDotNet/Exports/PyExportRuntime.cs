@@ -602,7 +602,25 @@ internal static unsafe class PyExportRuntime
     /// Lends <paramref name="memory"/> to Python as a <c>memoryview</c>. Returns a new
     /// reference. The caller holds the GIL.
     /// </summary>
-    internal static IntPtr ToMemoryView(PyMemoryResult memory) => PyMemoryExport.ToMemoryView(memory, _memoryview);
+    internal static IntPtr ToMemoryView(PyMemoryResult memory)
+    {
+        // Memory also crosses outside exported methods (NumpyModule.FromMemory, for one),
+        // where no module has been loaded yet to define the helper.
+        if (_memoryview == IntPtr.Zero)
+        {
+            EnterHoldingGil();
+            try
+            {
+                EnsureHelper();
+            }
+            finally
+            {
+                Monitor.Exit(_sync);
+            }
+        }
+
+        return PyMemoryExport.ToMemoryView(memory, _memoryview);
+    }
 
     /// <summary>
     /// Wraps an <c>arrow_array_stream</c> capsule as a <c>pydotnet.ArrowStream</c>, which

@@ -51,7 +51,10 @@ public enum NumpyDType
     /// <summary>128-bit complex — two 64-bit floats (<c>complex128</c>).</summary>
     Complex128,
 
-    /// <summary>16-bit brain float (<c>bfloat16</c>), used by PyTorch and JAX.</summary>
+    /// <summary>
+    /// 16-bit brain float (<c>bfloat16</c>), used by PyTorch and JAX. NumPy has no bfloat16
+    /// of its own: converting to it needs the <c>ml_dtypes</c> package, which registers it.
+    /// </summary>
     BFloat16,
 }
 #pragma warning restore CA1720

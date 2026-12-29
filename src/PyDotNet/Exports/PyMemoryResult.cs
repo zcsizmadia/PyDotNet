@@ -95,6 +95,7 @@ public abstract class PyMemoryResult
             : typeof(T) == typeof(ulong) ? 'Q'
             : typeof(T) == typeof(float) ? 'f'
             : typeof(T) == typeof(double) ? 'd'
+            : typeof(T) == typeof(bool) ? '?'
             : throw new NotSupportedException(
                 $"Memory of {typeof(T).Name} cannot cross to Python as a memoryview: its elements must be a primitive number.");
     }

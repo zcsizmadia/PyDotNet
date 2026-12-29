@@ -324,6 +324,25 @@ public sealed class NumpyExtendedTests
         await Assert.That(copy.Sum()).IsEqualTo(24.0); // (1+2+3) × 4 rows
     }
 
+    [Test]
+    public async Task BroadcastTo_ReadOnlyResult_ReportsItsMetadata()
+    {
+        // DLPack refuses read-only arrays, and Shape, Rank and DType used to go through it,
+        // so they threw on every BroadcastTo result (#196).
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        using var arr = np.FromSpan<double>(new double[] { 1.0, 2.0, 3.0 });
+        using var broadcasted = np.BroadcastTo(arr, new long[] { 4, 3 });
+
+        await Assert.That(broadcasted.Rank).IsEqualTo(2);
+        await Assert.That(broadcasted.Shape[0]).IsEqualTo(4L);
+        await Assert.That(broadcasted.Shape[1]).IsEqualTo(3L);
+        await Assert.That(broadcasted.ElementCount).IsEqualTo(12L);
+        await Assert.That(broadcasted.DType).IsEqualTo(NumpyDType.Float64);
+        await Assert.That(broadcasted.IsContiguous).IsFalse();
+        await Assert.That(broadcasted.IsOnGpu).IsFalse();
+    }
+
     // ── NumpyModule.Pad ───────────────────────────────────────────────────
 
     [Test]

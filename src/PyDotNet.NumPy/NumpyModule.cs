@@ -1,4 +1,3 @@
-using System.Buffers;
 using PyDotNet.NumPy.Internal;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
@@ -29,13 +28,11 @@ public sealed class NumpyModule : IDisposable
 {
     private readonly PyModule _np;
     private readonly PyObject _randomObj;
-    private readonly PyObject _fromPtrFunc;
     private bool _disposed;
 
-    private NumpyModule(PyModule np, PyObject fromPtrFunc)
+    private NumpyModule(PyModule np)
     {
         _np = np;
-        _fromPtrFunc = fromPtrFunc;
         _randomObj = np.GetAttr("random");
         Random = new NumpyRandom(_randomObj);
     }
@@ -50,19 +47,7 @@ public sealed class NumpyModule : IDisposable
     public static NumpyModule Import(PyInterpreter interpreter)
     {
         ArgumentNullException.ThrowIfNull(interpreter);
-        // Define a ctypes-based helper that creates a writable numpy array directly
-        // from a raw C# memory pointer. Unlike DLPack (which NumPy 1.25+ marks as
-        // readonly), np.ndarray with a ctypes buffer is writeable and can be
-        // exported via __dlpack__() for AsSpan<T> access.
-        interpreter.Execute("""
-            import ctypes as _pdn_ct, numpy as _pdn_np
-            def _pdn_from_ptr(ptr_int, count, dtype_str, shape):
-                dt = _pdn_np.dtype(dtype_str)
-                buf = (_pdn_ct.c_uint8 * (count * dt.itemsize)).from_address(ptr_int)
-                return _pdn_np.ndarray(shape=shape, dtype=dt, buffer=buf)
-            """);
-        var fromPtrFunc = interpreter.Evaluate("_pdn_from_ptr");
-        return new NumpyModule(interpreter.ImportModule("numpy"), fromPtrFunc);
+        return new NumpyModule(interpreter.ImportModule("numpy"));
     }
 
     /// <summary>Access to <c>numpy.random</c> for random array generation.</summary>
@@ -155,11 +140,13 @@ public sealed class NumpyModule : IDisposable
 
     /// <summary>
     /// Creates an <see cref="NdArray"/> backed directly by <paramref name="data"/> (zero-copy).
-    /// The C# memory is pinned and kept alive until the returned <see cref="NdArray"/> is disposed.
+    /// The array is writable, and writes go straight to <paramref name="data"/>.
     /// </summary>
     /// <remarks>
-    /// The backing array must remain alive (not be GC-collected) for the lifetime of the
-    /// returned <see cref="NdArray"/>. The pin is released when <see cref="NdArray.Dispose"/> is called.
+    /// The memory stays pinned for as long as NumPy refers to it: the returned array, and any
+    /// view or Python reference taken from it, even after the <see cref="NdArray"/> is
+    /// disposed. It's unpinned when the last of them is released. The memory is lent through
+    /// a <c>memoryview</c> that owns the pin, so <c>array.base</c> is that memoryview.
     /// </remarks>
     /// <param name="data">Flat memory region to expose. The product of <paramref name="shape"/> must equal <c>data.Length</c>.</param>
     /// <param name="shape">Shape of the resulting array.</param>
@@ -168,21 +155,17 @@ public sealed class NumpyModule : IDisposable
         where T : unmanaged
     {
         ArgumentNullException.ThrowIfNull(shape);
-        var pin = data.Pin();
-        var ptr = (long)(nint)pin.Pointer;
-        var count = (long)data.Length;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var dtype = NumpyDTypeHelper.ToNumpyString<T>();
-        PyObject arr;
-        try
-        {
-            arr = _fromPtrFunc.Call(ptr, count, dtype, shape);
-        }
-        catch
-        {
-            pin.Dispose();
-            throw;
-        }
-        return new NdArray(arr, pin);
+
+        // The memoryview owns the pin, and NumPy keeps it alive through array.base, so the
+        // memory stays pinned exactly as long as Python can reach it.
+        using var flat = _np.Call(
+            "frombuffer",
+            [PyDotNet.Exports.PyMemoryResult.Wrap(data)],
+            new Dictionary<string, object?> { ["dtype"] = dtype });
+        using var reshape = flat.GetAttr("reshape");
+        return new NdArray(reshape.Call([shape]));
     }
 
     /// <summary>
@@ -478,7 +461,6 @@ public sealed class NumpyModule : IDisposable
 
         _disposed = true;
         _randomObj.Dispose();
-        _fromPtrFunc.Dispose();
         _np.Dispose();
     }
 }
