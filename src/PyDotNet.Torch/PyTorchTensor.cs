@@ -211,6 +211,114 @@ public sealed class PyTorchTensor : PyTensor
         return BinaryOp(NativeMethods.PyNumber_MatrixMultiply, other);
     }
 
+    /// <summary>Adds <paramref name="scalar"/> to every element.</summary>
+    public PyTorchTensor Add(double scalar) => ScalarOp(NativeMethods.PyNumber_Add, scalar, scalarFirst: false);
+
+    /// <summary>Subtracts <paramref name="scalar"/> from every element.</summary>
+    public PyTorchTensor Subtract(double scalar) => ScalarOp(NativeMethods.PyNumber_Subtract, scalar, scalarFirst: false);
+
+    /// <summary>Multiplies every element by <paramref name="scalar"/>.</summary>
+    public PyTorchTensor Multiply(double scalar) => ScalarOp(NativeMethods.PyNumber_Multiply, scalar, scalarFirst: false);
+
+    /// <summary>Divides every element by <paramref name="scalar"/>.</summary>
+    public PyTorchTensor Divide(double scalar) => ScalarOp(NativeMethods.PyNumber_TrueDivide, scalar, scalarFirst: false);
+
+    // ── Operators ─────────────────────────────────────────────────────────
+    //
+    // Each returns a new tensor the caller owns. Intermediate results in an expression such
+    // as a * 2 + b are not disposed until finalization; dispose them yourself in hot loops.
+
+    /// <summary>Element-wise addition (<c>a + b</c>).</summary>
+    public static PyTorchTensor operator +(PyTorchTensor left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Add(right);
+    }
+
+    /// <summary>Adds a scalar to every element.</summary>
+    public static PyTorchTensor operator +(PyTorchTensor left, double right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Add(right);
+    }
+
+    /// <summary>Adds a scalar to every element.</summary>
+    public static PyTorchTensor operator +(double left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+        return right.ScalarOp(NativeMethods.PyNumber_Add, left, scalarFirst: true);
+    }
+
+    /// <summary>Element-wise subtraction (<c>a - b</c>).</summary>
+    public static PyTorchTensor operator -(PyTorchTensor left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Subtract(right);
+    }
+
+    /// <summary>Subtracts a scalar from every element.</summary>
+    public static PyTorchTensor operator -(PyTorchTensor left, double right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Subtract(right);
+    }
+
+    /// <summary>Subtracts every element from a scalar.</summary>
+    public static PyTorchTensor operator -(double left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+        return right.ScalarOp(NativeMethods.PyNumber_Subtract, left, scalarFirst: true);
+    }
+
+    /// <summary>Element-wise multiplication (<c>a * b</c>).</summary>
+    public static PyTorchTensor operator *(PyTorchTensor left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Multiply(right);
+    }
+
+    /// <summary>Multiplies every element by a scalar.</summary>
+    public static PyTorchTensor operator *(PyTorchTensor left, double right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Multiply(right);
+    }
+
+    /// <summary>Multiplies every element by a scalar.</summary>
+    public static PyTorchTensor operator *(double left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+        return right.ScalarOp(NativeMethods.PyNumber_Multiply, left, scalarFirst: true);
+    }
+
+    /// <summary>Element-wise true division (<c>a / b</c>).</summary>
+    public static PyTorchTensor operator /(PyTorchTensor left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Divide(right);
+    }
+
+    /// <summary>Divides every element by a scalar.</summary>
+    public static PyTorchTensor operator /(PyTorchTensor left, double right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        return left.Divide(right);
+    }
+
+    /// <summary>Divides a scalar by every element.</summary>
+    public static PyTorchTensor operator /(double left, PyTorchTensor right)
+    {
+        ArgumentNullException.ThrowIfNull(right);
+        return right.ScalarOp(NativeMethods.PyNumber_TrueDivide, left, scalarFirst: true);
+    }
+
+    /// <summary>Negates every element (<c>-a</c>).</summary>
+    public static PyTorchTensor operator -(PyTorchTensor operand)
+    {
+        ArgumentNullException.ThrowIfNull(operand);
+        return operand.Negate();
+    }
+
     /// <summary>Negates all elements.</summary>
     public PyTorchTensor Negate()
     {
@@ -316,19 +424,53 @@ public sealed class PyTorchTensor : PyTensor
     /// <summary>Returns the minimum value of all elements as a scalar tensor.</summary>
     public PyTorchTensor Min() => CallTensorMethod("min");
 
-    /// <summary>Returns the minimum values along the given dimension.</summary>
-    public PyTorchTensor Min(int dim) => CallTensorMethod("min", dim);
+    /// <summary>
+    /// Returns the minimum values along <paramref name="dim"/>, which is removed from the
+    /// shape. Use <see cref="MinWithIndices"/> for where they are, too.
+    /// </summary>
+    public PyTorchTensor Min(int dim)
+    {
+        var (values, indices) = MinWithIndices(dim);
+        indices.Dispose();
+        return values;
+    }
+
+    /// <summary>
+    /// Returns the minimum values along <paramref name="dim"/> and their indices
+    /// (<c>torch.min(t, dim)</c>). The caller owns and disposes both.
+    /// </summary>
+    public (PyTorchTensor Values, PyTorchTensor Indices) MinWithIndices(int dim) => CallValuesIndicesMethod("min", dim);
 
     /// <summary>Returns the maximum value of all elements as a scalar tensor.</summary>
     public PyTorchTensor Max() => CallTensorMethod("max");
 
-    /// <summary>Returns the maximum values along the given dimension.</summary>
-    public PyTorchTensor Max(int dim) => CallTensorMethod("max", dim);
+    /// <summary>
+    /// Returns the maximum values along <paramref name="dim"/>, which is removed from the
+    /// shape. Use <see cref="MaxWithIndices"/> for where they are, too.
+    /// </summary>
+    public PyTorchTensor Max(int dim)
+    {
+        var (values, indices) = MaxWithIndices(dim);
+        indices.Dispose();
+        return values;
+    }
 
-    /// <summary>Returns the index of the minimum value along the given dimension.</summary>
+    /// <summary>
+    /// Returns the maximum values along <paramref name="dim"/> and their indices
+    /// (<c>torch.max(t, dim)</c>). The caller owns and disposes both.
+    /// </summary>
+    public (PyTorchTensor Values, PyTorchTensor Indices) MaxWithIndices(int dim) => CallValuesIndicesMethod("max", dim);
+
+    /// <summary>
+    /// Returns the indices of the minimum values along <paramref name="dim"/>, which is
+    /// removed from the shape.
+    /// </summary>
     public PyTorchTensor ArgMin(int dim) => CallTensorMethod("argmin", dim);
 
-    /// <summary>Returns the index of the maximum value along the given dimension.</summary>
+    /// <summary>
+    /// Returns the indices of the maximum values along <paramref name="dim"/>, which is
+    /// removed from the shape.
+    /// </summary>
     public PyTorchTensor ArgMax(int dim) => CallTensorMethod("argmax", dim);
 
     /// <summary>Returns the variance of all elements.</summary>
@@ -431,10 +573,14 @@ public sealed class PyTorchTensor : PyTensor
     }
 
     /// <summary>
-    /// Returns a zero-copy DLPack view of this tensor's data.
-    /// The tensor must be on CPU and must not require grad;
-    /// call <see cref="Detach"/> first if needed.
+    /// Returns a zero-copy DLPack view of this tensor's data. The tensor must not require
+    /// grad; call <see cref="Detach"/> first if needed.
     /// </summary>
+    /// <remarks>
+    /// A GPU tensor exports too, describing device memory: span access on the result
+    /// (<see cref="DLPackTensor.AsSpan{T}"/>) works only for a CPU tensor, so call
+    /// <see cref="Cpu"/> first to read the values from .NET.
+    /// </remarks>
     public DLPackTensor ToDLPack()
     {
         if (RequiresGrad)
@@ -939,6 +1085,85 @@ public sealed class PyTorchTensor : PyTensor
         }
 
         return NewTensor(result);
+    }
+
+    // Tensor op scalar, or scalar op tensor when scalarFirst (for 2 - t, 2 / t).
+    private PyTorchTensor ScalarOp(Func<IntPtr, IntPtr, IntPtr> op, double scalar, bool scalarFirst)
+    {
+        using var gil = new GilScope();
+        var pyScalar = NativeMethods.PyFloat_FromDouble(scalar);
+        if (pyScalar == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        IntPtr result;
+        try
+        {
+            result = scalarFirst ? op(pyScalar, Handle) : op(Handle, pyScalar);
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(pyScalar);
+        }
+
+        if (result == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        return NewTensor(result);
+    }
+
+    // torch.max(dim) / torch.min(dim) return a (values, indices) named tuple.
+    private (PyTorchTensor Values, PyTorchTensor Indices) CallValuesIndicesMethod(string method, int dim)
+    {
+        using var gil = new GilScope();
+        var m = NativeMethods.PyObject_GetAttrString(Handle, method);
+        if (m == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        IntPtr pair;
+        try
+        {
+            var argTuple = TypeConverter.ToTuple([dim]);
+            pair = NativeMethods.PyObject_CallObject(m, argTuple);
+            NativeMethods.Py_DecRef(argTuple);
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(m);
+        }
+
+        if (pair == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        try
+        {
+            var values = NativeMethods.PySequence_GetItem(pair, 0);
+            if (values == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            var indices = NativeMethods.PySequence_GetItem(pair, 1);
+            if (indices == IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(values);
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            var valuesTensor = NewTensor(values);
+            return (valuesTensor, NewTensor(indices));
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(pair);
+        }
     }
 
     private PyTorchTensor CallTensorMethod(string method, params object?[] args)
