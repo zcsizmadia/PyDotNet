@@ -63,5 +63,14 @@ public enum ColumnDType
 
     /// <summary>Variable-length binary with 64-bit offsets (<c>"Z"</c> in Arrow format).</summary>
     LargeBinary,
+
+    /// <summary>
+    /// UTF-8 string in the view layout (<c>"vu"</c> in Arrow format), which Polars uses for
+    /// its string columns. Read it with <see cref="RecordBatch.GetStringColumn"/>.
+    /// </summary>
+    StringView,
+
+    /// <summary>Binary in the view layout (<c>"vz"</c> in Arrow format).</summary>
+    BinaryView,
 }
 #pragma warning restore CA1720

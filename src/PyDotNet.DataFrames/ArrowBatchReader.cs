@@ -99,8 +99,14 @@ public sealed unsafe class ArrowBatchReader : IEnumerable<RecordBatch>, IDisposa
     /// <summary>
     /// Calls <c>GetNext</c> on the Arrow stream. Returns a pinned GCHandle wrapping
     /// the filled <see cref="PyDotNet.DataFrames.ArrowArray"/>, or <see langword="null"/> when
-    /// the stream is exhausted or an error occurs.
+    /// the stream is exhausted.
     /// </summary>
+    /// <remarks>
+    /// The end of an Arrow C stream is a released array (<c>release == NULL</c>), not an
+    /// empty one: a producer may emit zero-row batches anywhere, for example after a
+    /// filter, and those are returned like any other.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The producer reported an error.</exception>
     private GCHandle? GetNextBatch()
     {
         using var gil = new GilScope();
@@ -112,19 +118,34 @@ public sealed unsafe class ArrowBatchReader : IEnumerable<RecordBatch>, IDisposa
 
         int err = streamPtr->GetNext(streamPtr, batchPtr);
 
-        if (err != 0 || batchPtr->Length == 0)
+        if (err != 0)
         {
-            // Exhausted or error — release the (possibly partial) batch and stop.
+            var message = LastError(streamPtr, err);
             if (batchPtr->Release != null)
             {
                 batchPtr->Release(batchPtr);
             }
 
             batchHandle.Free();
+            throw new InvalidOperationException($"Arrow GetNext failed: {message}");
+        }
+
+        if (batchPtr->Release == null)
+        {
+            // End of stream.
+            batchHandle.Free();
             return null;
         }
 
         return batchHandle;
+    }
+
+    private static string LastError(ArrowCDataInterface* stream, int err)
+    {
+        byte* errMsg = stream->GetLastError is not null ? stream->GetLastError(stream) : null;
+        return errMsg is not null
+            ? Marshal.PtrToStringUTF8((nint)errMsg) ?? $"error code {err}"
+            : $"error code {err}";
     }
 
     private ArrowCDataInterface* StreamPtr()
@@ -177,6 +198,7 @@ public sealed unsafe class ArrowBatchReader : IEnumerable<RecordBatch>, IDisposa
                     Name = name,
                     DType = ArrowFormatHelper.Parse(format),
                     Index = i,
+                    Format = format,
                 };
             }
         }

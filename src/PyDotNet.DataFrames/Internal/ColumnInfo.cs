@@ -11,4 +11,7 @@ public readonly struct ColumnInfo
 
     /// <summary>Zero-based position inside the RecordBatch's <c>Children</c> array.</summary>
     public int Index { get; init; }
+
+    /// <summary>The Arrow format string the producer declared, such as <c>"l"</c> or <c>"tsu:UTC"</c>.</summary>
+    internal string Format { get; init; }
 }
