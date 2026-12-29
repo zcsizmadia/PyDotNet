@@ -24,6 +24,7 @@ public sealed class PyDotNetHostedService : IHostedService
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<PyDotNetHostedService> _logger;
     private readonly PyDotNetStartupReport _report;
+    private PythonLoggingForwarder? _loggingForwarder;
 
     // Whether this service brought the runtime up, and so owns shutting it down. A runtime
     // initialized by someone else (InitializeOnStartup = false, or already running when the
@@ -110,6 +111,7 @@ public sealed class PyDotNetHostedService : IHostedService
         {
             // The host won't call StopAsync for a service whose start failed, so release a
             // runtime this service brought up before the failure propagates.
+            Interlocked.Exchange(ref _loggingForwarder, null)?.Uninstall();
             if (_initializedRuntime)
             {
                 _initializedRuntime = false;
@@ -124,7 +126,8 @@ public sealed class PyDotNetHostedService : IHostedService
 
     private void RunStartupChecks()
     {
-        if (_options.RequiredPackages.Count == 0 && _options.PreloadModules.Count == 0)
+        var forwardLogging = _options.ForwardPythonLogging && _options.PythonLoggingMinimumLevel != LogLevel.None;
+        if (_options.RequiredPackages.Count == 0 && _options.PreloadModules.Count == 0 && !forwardLogging)
         {
             return;
         }
@@ -136,6 +139,15 @@ public sealed class PyDotNetHostedService : IHostedService
         }
 
         using var interpreter = PyRuntime.CreateInterpreter();
+
+        // Before preloading, so what the preloaded modules log at import is forwarded too.
+        if (forwardLogging)
+        {
+            _loggingForwarder = new PythonLoggingForwarder(_loggerFactory);
+            _loggingForwarder.Install(interpreter, _options.PythonLoggingMinimumLevel);
+            _logger.ForwardingPythonLogging(_options.PythonLoggingMinimumLevel);
+        }
+
         CheckRequiredPackages(interpreter);
         PreloadModules(interpreter);
     }
@@ -221,6 +233,10 @@ public sealed class PyDotNetHostedService : IHostedService
     /// </remarks>
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        // Before draining, while the runtime and the host's logger factory are both alive.
+        // Records logged after this point are dropped.
+        Interlocked.Exchange(ref _loggingForwarder, null)?.Uninstall();
+
         if (!_initializedRuntime || PyRuntime.State != PyRuntimeState.Running)
         {
             return Task.CompletedTask;

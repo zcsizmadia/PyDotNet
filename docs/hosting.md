@@ -63,6 +63,8 @@ and four that only mean something to a host:
 | `AsyncShutdownTimeout` | 30s | How long the drain waits for in-flight Python async work |
 | `RequiredPackages` | none | Packages, with optional versions, that must be installed; checked at startup (see below) |
 | `PreloadModules` | none | Modules imported at startup, in order (see below) |
+| `ForwardPythonLogging` | `false` | Forwards Python `logging` records to `ILogger` (see below) |
+| `PythonLoggingMinimumLevel` | `Information` | The lowest level forwarded |
 
 The settings are validated when the host starts, before any hosted service runs, and every
 problem is reported at once in an `OptionsValidationException` that names the setting: an
@@ -162,6 +164,40 @@ builder.Services.AddPyDotNet(o => o.AsyncShutdownTimeout = TimeSpan.FromSeconds(
 ```
 
 See [Production async hosting](async-hosting.md) for what the drain actually waits on.
+
+## Python logging
+
+Python libraries log through the `logging` module, which in a host goes to stderr
+unstructured, or nowhere. With `ForwardPythonLogging` on, a handler on Python's root
+logger forwards each record to `ILogger`:
+
+| Python record | `ILogger` |
+|---|---|
+| Logger name (`app.orders`, `root`) | Category `python.app.orders`, `python.root` |
+| `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `Debug`, `Information`, `Warning`, `Error`, `Critical`; below `DEBUG` is `Trace` |
+| `record.getMessage()` | The message, as `{Message}` |
+| `exc_info` (`log.exception(...)`) | A `PythonException` with the type, message and traceback |
+
+```csharp
+builder.Services.AddPyDotNet(o =>
+{
+    o.ForwardPythonLogging = true;
+    o.PythonLoggingMinimumLevel = LogLevel.Debug;
+});
+
+// The host's filters apply on top, per category.
+builder.Logging.AddFilter("python.urllib3", LogLevel.Warning);
+```
+
+Python's root logger is lowered to `PythonLoggingMinimumLevel` if it is higher (its default
+is `WARNING`), so `INFO` records reach the handler at all. Things to know:
+
+- The handler is installed at startup, before `PreloadModules`, so what those modules log
+  on import is forwarded. Records logged before that are not.
+- It is removed when shutdown begins; records logged after that are dropped.
+- It runs with the GIL held, on the thread that logged. A provider that writes
+  synchronously to a slow sink holds up every Python thread while it does; the console
+  provider and most others queue instead.
 
 ## Health check
 

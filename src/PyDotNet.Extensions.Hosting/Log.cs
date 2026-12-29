@@ -29,6 +29,14 @@ internal static partial class Log
     [LoggerMessage(Level = LogLevel.Warning, Message = "PyDotNet virtual environment: {Warning}")]
     internal static partial void VirtualEnvironmentWarning(this ILogger logger, string warning);
 
+    // A Python logging record. The level is the record's, mapped; the category is
+    // python.<logger name>.
+    [LoggerMessage(Message = "{Message}")]
+    internal static partial void PythonRecord(this ILogger logger, LogLevel level, Exception? exception, string message);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "PyDotNet: forwarding Python logging at {Level} and above.")]
+    internal static partial void ForwardingPythonLogging(this ILogger logger, LogLevel level);
+
     [LoggerMessage(Level = LogLevel.Debug, Message = "PyDotNet: preloaded module {Module}.")]
     internal static partial void ModulePreloaded(this ILogger logger, string module);
 
