@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **NumPy: comparisons and boolean masks.** `NdArray.Greater`, `GreaterOrEqual`, `Less`,
+  `LessOrEqual`, `Equal` and `NotEqual` (with an array or a scalar) return `bool` masks;
+  `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and
+  `Select(mask)` and `SetWhere(mask, value)` read and write through them (`a[mask]`,
+  `a[mask] = value`). ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
 - **Matplotlib: save options, stream output, and more figure and axes calls.**
   `SaveOptions` (`Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox`, which can be
   turned off for an image of exactly width × height × dpi pixels); `Figure.SaveTo` and
