@@ -22,6 +22,10 @@ previously published version, and the build fails on an unintended breaking API 
   from Python's `logging` module go to `ILogger` under `python.<logger name>`, with mapped
   levels and the exception info as a `PythonException`. `PythonLoggingMinimumLevel` sets the
   lowest level forwarded. ([#211](https://github.com/zcsizmadia/PyDotNet/issues/211))
+- **Matplotlib: colour bars, heatmap options and date axes.** `Axes.Imshow(data,
+  HeatmapOptions)` takes `VMin`/`VMax`, `Interpolation` and `Origin` and returns an
+  `AxesImage`, which `Figure.Colorbar` takes; `Axes.Plot(DateTime[], double[])` plots a
+  time series and `SetXDateFormat` labels it. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
 - **Torch: dtype conversion, comparisons and indexing.** `PyTorchTensor.ToDtype` and
   `Half`; `Greater`, `GreaterOrEqual`, `Less`, `LessOrEqual`, `Equal` and `NotEqual`;
   `Narrow`, `Select`, `IndexSelect`, `Gather`, `MaskedSelect`, `TopK` and

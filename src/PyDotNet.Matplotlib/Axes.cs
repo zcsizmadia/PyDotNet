@@ -51,6 +51,63 @@ public sealed class Axes : IDisposable
     }
 
     /// <summary>
+    /// Draws a line chart over dates (<c>ax.plot</c>); the X axis becomes a date axis.
+    /// </summary>
+    /// <remarks>
+    /// Each <see cref="DateTime"/> is plotted at its wall-clock value, whatever its
+    /// <see cref="DateTime.Kind"/>: no time zone conversion happens. Convert to one time zone
+    /// before plotting; for <see cref="DateTimeOffset"/> values, pass
+    /// <see cref="DateTimeOffset.UtcDateTime"/> or <see cref="DateTimeOffset.DateTime"/>.
+    /// Use <see cref="SetXDateFormat"/> to choose how dates are labelled.
+    /// </remarks>
+    /// <param name="x">Dates for the X axis.</param>
+    /// <param name="y">Y-axis values.</param>
+    /// <param name="color">Optional line colour (any matplotlib colour string).</param>
+    /// <param name="label">Optional legend label.</param>
+    /// <param name="lineStyle">Optional line style: <c>"-"</c>, <c>"--"</c>, <c>":"</c>, <c>"-."</c>.</param>
+    public void Plot(
+        DateTime[] x, double[] y,
+        string? color = null, string? label = null, string? lineStyle = null)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(y);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?>();
+        if (color     is not null) { kwargs["color"]     = color; }
+        if (label     is not null) { kwargs["label"]     = label; }
+        if (lineStyle is not null) { kwargs["linestyle"] = lineStyle; }
+
+        // As a list of datetime.datetime, which Matplotlib recognises as dates.
+        CallAxesMethod("plot", [x.Cast<object>().ToList(), y], kwargs);
+    }
+
+    /// <summary>
+    /// Labels a date X axis with <paramref name="format"/>, a <c>strftime</c> format such as
+    /// <c>%Y-%m-%d</c> or <c>%b %d %H:%M</c> (<c>mdates.DateFormatter</c>).
+    /// </summary>
+    /// <param name="format">A Python <c>strftime</c> format.</param>
+    public void SetXDateFormat(string format)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(format);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var gil = new GilScope();
+        var dates = NativeMethods.PyImport_ImportModule("matplotlib.dates");
+        if (dates == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        using var datesModule = PyObject.FromNewReference(dates);
+        using var formatterType = datesModule.GetAttr("DateFormatter");
+        using var formatter = formatterType.Call(format);
+        using var xaxis = _ax.GetAttr("xaxis");
+        using var setFormatter = xaxis.GetAttr("set_major_formatter");
+        using var _ = setFormatter.Call(formatter);
+    }
+
+    /// <summary>
     /// Draws a scatter chart (<c>ax.scatter</c>).
     /// </summary>
     /// <param name="x">X-axis values.</param>
@@ -232,7 +289,19 @@ public sealed class Axes : IDisposable
     /// <param name="aspect">Aspect ratio: <c>"auto"</c> or <c>"equal"</c> (default <c>"auto"</c>).</param>
     public void Imshow(double[,] data, string colorMap = "viridis", string aspect = "auto")
     {
+        using var image = Imshow(data, new HeatmapOptions { ColorMap = colorMap, Aspect = aspect });
+    }
+
+    /// <summary>
+    /// Draws a 2-D array as a heatmap (<c>ax.imshow</c>) with <paramref name="options"/>, and
+    /// returns the image, which <see cref="Figure.Colorbar"/> takes.
+    /// </summary>
+    /// <param name="data">Row-major 2-D data; row 0 is at the top unless <see cref="HeatmapOptions.Origin"/> says otherwise.</param>
+    /// <param name="options">Colour map, scale, interpolation and origin.</param>
+    public AxesImage Imshow(double[,] data, HeatmapOptions options)
+    {
         ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(options);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         int rows = data.GetLength(0);
@@ -249,8 +318,14 @@ public sealed class Axes : IDisposable
             }
         }
 
-        var kwargs = new Dictionary<string, object?> { ["cmap"] = colorMap, ["aspect"] = aspect };
-        CallAxesMethod("imshow", [jagged], kwargs);
+        var kwargs = new Dictionary<string, object?> { ["cmap"] = options.ColorMap, ["aspect"] = options.Aspect };
+        if (options.VMin is { } vmin) { kwargs["vmin"] = vmin; }
+        if (options.VMax is { } vmax) { kwargs["vmax"] = vmax; }
+        if (options.Interpolation is not null) { kwargs["interpolation"] = options.Interpolation; }
+        if (options.Origin is not null) { kwargs["origin"] = options.Origin; }
+
+        using var imshow = _ax.GetAttr("imshow");
+        return new AxesImage(imshow.Call([jagged], kwargs));
     }
 
     /// <summary>
