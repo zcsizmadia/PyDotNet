@@ -28,6 +28,31 @@ internal static class NumpyDTypeHelper
         _                         => NumpyDType.Unknown,
     };
 
+    /// <summary>
+    /// Maps a NumPy dtype name (<c>dtype.name</c>) to <see cref="NumpyDType"/>, or
+    /// <see cref="NumpyDType.Unknown"/> for the ones it doesn't name (datetime64, structured,
+    /// object, strings).
+    /// </summary>
+    internal static NumpyDType FromNumpyName(string name) => name switch
+    {
+        "float16"    => NumpyDType.Float16,
+        "float32"    => NumpyDType.Float32,
+        "float64"    => NumpyDType.Float64,
+        "int8"       => NumpyDType.Int8,
+        "int16"      => NumpyDType.Int16,
+        "int32"      => NumpyDType.Int32,
+        "int64"      => NumpyDType.Int64,
+        "uint8"      => NumpyDType.UInt8,
+        "uint16"     => NumpyDType.UInt16,
+        "uint32"     => NumpyDType.UInt32,
+        "uint64"     => NumpyDType.UInt64,
+        "bool"       => NumpyDType.Bool,
+        "complex64"  => NumpyDType.Complex64,
+        "complex128" => NumpyDType.Complex128,
+        "bfloat16"   => NumpyDType.BFloat16,
+        _            => NumpyDType.Unknown,
+    };
+
     /// <summary>Returns the NumPy dtype string for the given <see cref="NumpyDType"/>.</summary>
     internal static string ToNumpyString(NumpyDType dtype) => dtype switch
     {

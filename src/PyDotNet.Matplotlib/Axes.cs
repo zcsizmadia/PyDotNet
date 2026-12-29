@@ -9,8 +9,10 @@ namespace PyDotNet.Matplotlib;
 /// labelling, and decorations.
 /// </summary>
 /// <remarks>
-/// Obtain instances via <see cref="Figure.Axes"/>. The <see cref="Axes"/> lifetime
-/// is tied to its parent <see cref="Figure"/>; disposing the figure disposes the axes.
+/// Obtain instances via <see cref="Figure.Axes"/>. Disposing a figure from
+/// <see cref="MatplotlibModule.Figure"/> disposes its axes. The axes grid from
+/// <see cref="MatplotlibModule.Subplots"/> and the axes from <see cref="Twinx"/> are not
+/// owned by the figure: dispose them yourself.
 /// </remarks>
 public sealed class Axes : IDisposable
 {

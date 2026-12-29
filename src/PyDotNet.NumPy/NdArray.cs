@@ -1,6 +1,6 @@
-using System.Buffers;
 using System.Collections.Generic;
 
+using PyDotNet.Exceptions;
 using PyDotNet.NumPy.Internal;
 using PyDotNet.Types;
 
@@ -46,8 +46,6 @@ public sealed class NdArray : IDisposable
 {
     private readonly PyObject _obj;
     private DLPackTensor? _dlpack;
-    private readonly MemoryHandle _pinHandle;
-    private readonly bool _hasPinHandle;
     private bool _disposed;
 
     /// <summary>Creates an <see cref="NdArray"/> that takes ownership of <paramref name="obj"/>.</summary>
@@ -55,20 +53,6 @@ public sealed class NdArray : IDisposable
     {
         ArgumentNullException.ThrowIfNull(obj);
         _obj = obj;
-        _pinHandle = default;
-        _hasPinHandle = false;
-    }
-
-    /// <summary>
-    /// Creates an <see cref="NdArray"/> that owns both <paramref name="obj"/> and a pinned
-    /// <paramref name="pinHandle"/> that keeps C# backing memory alive.
-    /// </summary>
-    internal NdArray(PyObject obj, MemoryHandle pinHandle)
-    {
-        ArgumentNullException.ThrowIfNull(obj);
-        _obj = obj;
-        _pinHandle = pinHandle;
-        _hasPinHandle = true;
     }
 
     /// <summary>Exposes the underlying Python object within the assembly (used by <see cref="NumpyModule"/>).</summary>
@@ -84,24 +68,100 @@ public sealed class NdArray : IDisposable
     }
 
     // ── Metadata ──────────────────────────────────────────────────────────
+    //
+    // Read from the array's own attributes rather than through DLPack, which refuses
+    // read-only arrays (every BroadcastTo result), datetime64, structured and object dtypes,
+    // and non-native byte order. Those arrays have a shape and a dtype all the same.
 
     /// <summary>Shape of the array (number of elements per dimension).</summary>
-    public IReadOnlyList<long> Shape => EnsureDLPack().Shape;
+    public IReadOnlyList<long> Shape => Meta().Shape;
 
     /// <summary>Number of dimensions (0 for scalar, 1 for 1-D, etc.).</summary>
-    public int Rank => EnsureDLPack().NDim;
+    public int Rank => Meta().Shape.Length;
 
     /// <summary>Total number of elements across all dimensions.</summary>
-    public long ElementCount => EnsureDLPack().ElementCount;
+    public long ElementCount
+    {
+        get
+        {
+            var count = 1L;
+            foreach (var dim in Meta().Shape)
+            {
+                count *= dim;
+            }
 
-    /// <summary>NumPy element data type.</summary>
-    public NumpyDType DType => NumpyDTypeHelper.FromTensorDataType(EnsureDLPack().DataType);
+            return count;
+        }
+    }
+
+    /// <summary>
+    /// NumPy element data type, or <see cref="NumpyDType.Unknown"/> for the ones the enum
+    /// doesn't name (datetime64, structured, object, strings).
+    /// </summary>
+    public NumpyDType DType => Meta().DType;
 
     /// <summary><see langword="true"/> when the array resides on a GPU (e.g. CuPy).</summary>
-    public bool IsOnGpu => !EnsureDLPack().IsOnCpu;
+    public bool IsOnGpu => Meta().IsOnGpu;
 
     /// <summary><see langword="true"/> when the array has C-contiguous (row-major) layout.</summary>
-    public bool IsContiguous => EnsureDLPack().IsContiguous();
+    public bool IsContiguous => Meta().IsContiguous;
+
+    private Metadata? _meta;
+
+    private Metadata Meta()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _meta ??= Metadata.Read(_obj);
+    }
+
+    private sealed class Metadata
+    {
+        public required long[] Shape { get; init; }
+
+        public required NumpyDType DType { get; init; }
+
+        public required bool IsContiguous { get; init; }
+
+        public required bool IsOnGpu { get; init; }
+
+        public static Metadata Read(PyObject array)
+        {
+            using var shape = array.GetAttr("shape");
+            var dims = new long[shape.Length];
+            for (var i = 0; i < dims.Length; i++)
+            {
+                using var dim = shape[(long)i];
+                dims[i] = dim.As<long>();
+            }
+
+            using var dtype = array.GetAttr("dtype");
+            using var name = dtype.GetAttr("name");
+            using var flags = array.GetAttr("flags");
+            using var contiguous = flags.GetAttr("c_contiguous");
+
+            return new Metadata
+            {
+                Shape = dims,
+                DType = NumpyDTypeHelper.FromNumpyName(name.As<string>()),
+                IsContiguous = contiguous.As<bool>(),
+                IsOnGpu = HasCudaInterface(array),
+            };
+        }
+
+        // CuPy and other GPU arrays expose __cuda_array_interface__; NumPy arrays don't.
+        private static bool HasCudaInterface(PyObject array)
+        {
+            try
+            {
+                using var cuda = array.GetAttr("__cuda_array_interface__");
+                return true;
+            }
+            catch (PythonException)
+            {
+                return false;
+            }
+        }
+    }
 
     // ── Zero-copy span access ─────────────────────────────────────────────
 
@@ -403,8 +463,9 @@ public sealed class NdArray : IDisposable
     // ── Async reducers ────────────────────────────────────────────────────
 
     /// <summary>
-    /// Asynchronously computes the sum of all elements.
-    /// NumPy releases the GIL during BLAS-accelerated computation, enabling true concurrency.
+    /// Asynchronously computes the sum of all elements on the thread pool.
+    /// NumPy releases the GIL inside its reduction loops, so reductions over several arrays
+    /// can overlap. <paramref name="ct"/> only cancels a reduction that hasn't started.
     /// </summary>
     public Task<double> SumAsync(CancellationToken ct = default) => Task.Run(Sum, ct);
 
@@ -536,11 +597,5 @@ public sealed class NdArray : IDisposable
         // Dispose DLPack first: it notifies NumPy we are done before we release the array ref.
         _dlpack?.Dispose();
         _obj.Dispose();
-
-        // Release the C# memory pin last (after Python no longer holds the array).
-        if (_hasPinHandle)
-        {
-            _pinHandle.Dispose();
-        }
     }
 }

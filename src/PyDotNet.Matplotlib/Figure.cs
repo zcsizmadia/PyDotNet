@@ -56,15 +56,21 @@ public sealed class Figure : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var gil = new GilScope();
         var result = CallNoArgMethod(_fig.Handle, "tight_layout");
-        if (result != IntPtr.Zero)
+        if (result == IntPtr.Zero)
         {
-            NativeMethods.Py_DecRef(result);
+            PythonException.ThrowIfPythonErrorOccurred();
         }
+
+        NativeMethods.Py_DecRef(result);
     }
 
     /// <summary>
     /// Renders the figure to a byte array in the given format.
     /// </summary>
+    /// <remarks>
+    /// Saves with <c>bbox_inches='tight'</c>, which trims the whitespace around the plot,
+    /// so a PNG's pixel size is usually smaller than width × height × dpi.
+    /// </remarks>
     /// <param name="format">Matplotlib output format: <c>"png"</c>, <c>"svg"</c>, <c>"pdf"</c>, etc.</param>
     /// <param name="dpi">Dots per inch (ignored for vector formats).</param>
     public byte[] SaveToBytes(string format = "png", int dpi = 150)
@@ -262,6 +268,62 @@ public sealed class Figure : IDisposable
             Axes.Dispose();
         }
 
+        ClosePyplotFigure();
         _fig.Dispose();
+    }
+
+    // plt.subplots registers the figure with pyplot's figure manager, which holds it until
+    // plt.close: without this every figure stayed alive for the life of the process.
+    private void ClosePyplotFigure()
+    {
+        if (!PyDotNet.Runtime.PyRuntime.IsInitialized)
+        {
+            return;
+        }
+
+        using var gil = new GilScope();
+        var pyplot = NativeMethods.PyImport_ImportModule("matplotlib.pyplot");
+        if (pyplot == IntPtr.Zero)
+        {
+            NativeMethods.PyErr_Clear();
+            return;
+        }
+
+        try
+        {
+            var close = NativeMethods.PyObject_GetAttrString(pyplot, "close");
+            if (close == IntPtr.Zero)
+            {
+                NativeMethods.PyErr_Clear();
+                return;
+            }
+
+            try
+            {
+                var args = NativeMethods.PyTuple_New(1);
+                NativeMethods.Py_IncRef(_fig.Handle);
+                _ = NativeMethods.PyTuple_SetItem(args, 0, _fig.Handle); // steals the reference
+                var result = NativeMethods.PyObject_CallObject(close, args);
+                NativeMethods.Py_DecRef(args);
+
+                // Dispose must not throw; a figure that can't be closed is only a leak.
+                if (result == IntPtr.Zero)
+                {
+                    NativeMethods.PyErr_Clear();
+                }
+                else
+                {
+                    NativeMethods.Py_DecRef(result);
+                }
+            }
+            finally
+            {
+                NativeMethods.Py_DecRef(close);
+            }
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(pyplot);
+        }
     }
 }
