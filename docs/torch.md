@@ -144,8 +144,13 @@ All methods return a **new** `PyTorchTensor` (owned reference, `IDisposable`) un
 | `Subtract(other)` / `-` | `a - b` | Element-wise subtraction. |
 | `Multiply(other)` / `*` | `a * b` | Element-wise multiplication. |
 | `Divide(other)` / `/` | `a / b` | Element-wise true division. |
-| `MatMul(other)` / `@` | `a @ b` | Matrix multiplication. |
+| `Add(double)`, `Subtract(double)`, `Multiply(double)`, `Divide(double)` | `a + 2` … | With a scalar; the operators also take a scalar on either side (`2 * a`, `1 - a`). |
+| `MatMul(other)` | `a @ b` | Matrix multiplication (C# has no `@` operator). |
 | `Negate()` / unary `-` | `-a` | Negates all elements. |
+
+Every operator returns a new tensor the caller owns. In an expression such as `a * 2f + b`
+the intermediate `a * 2f` is released by its finalizer; in a hot loop, assign and dispose
+intermediates yourself.
 
 #### Shape
 
@@ -172,11 +177,13 @@ All methods return a **new** `PyTorchTensor` (owned reference, `IDisposable`) un
 | `Sum()` | `sum()` | Sum of all elements. |
 | `Sum(int dim)` | `sum(dim)` | Sum along one dimension. |
 | `Min()` | `min()` | Minimum of all elements (0-D tensor). |
-| `Min(int dim)` | `min(dim)` | Min along one dimension; returns a named-tuple tensor `(values, indices)`. |
+| `Min(int dim)` | `min(dim).values` | Minimum values along `dim`, which is removed from the shape. |
+| `MinWithIndices(int dim)` | `min(dim)` | `(Values, Indices)` along `dim`; dispose both. |
 | `Max()` | `max()` | Maximum of all elements (0-D tensor). |
-| `Max(int dim)` | `max(dim)` | Max along one dimension; returns a named-tuple tensor `(values, indices)`. |
-| `ArgMin(int dim)` | `argmin(dim)` | Index of minimum along one dimension (0-D tensor). |
-| `ArgMax(int dim)` | `argmax(dim)` | Index of maximum along one dimension (0-D tensor). |
+| `Max(int dim)` | `max(dim).values` | Maximum values along `dim`, which is removed from the shape. |
+| `MaxWithIndices(int dim)` | `max(dim)` | `(Values, Indices)` along `dim`; dispose both. |
+| `ArgMin(int dim)` | `argmin(dim)` | Indices of the minimums along `dim`, which is removed from the shape. |
+| `ArgMax(int dim)` | `argmax(dim)` | Indices of the maximums along `dim`, which is removed from the shape. |
 | `Var()` | `var()` | Variance of all elements (Bessel-corrected, ddof=1). |
 | `Std()` | `std()` | Standard deviation of all elements. |
 | `Norm(float p = 2f)` | `norm(p)` | Lp norm of all elements. |
@@ -233,14 +240,21 @@ All factory methods are `static` and return a new owned tensor.
 
 | Value | `torch` dtype |
 |-------|---------------|
+| `Float16` | `torch.float16` |
 | `Float32` | `torch.float32` |
 | `Float64` | `torch.float64` |
+| `Int8` | `torch.int8` |
+| `Int16` | `torch.int16` |
 | `Int32` | `torch.int32` |
 | `Int64` | `torch.int64` |
-| `Int16` | `torch.int16` |
-| `Int8` | `torch.int8` |
 | `UInt8` | `torch.uint8` |
+| `UInt16` | `torch.uint16` |
+| `UInt32` | `torch.uint32` |
+| `UInt64` | `torch.uint64` |
 | `Bool` | `torch.bool` |
+| `Complex64` | `torch.complex64` |
+| `Complex128` | `torch.complex128` |
+| `Unknown` | anything else, `torch.bfloat16` included |
 
 ### `TensorDevice`
 
@@ -248,12 +262,14 @@ All factory methods are `static` and return a new owned tensor.
 |-------|-------------|
 | `Cpu` | Host memory. |
 | `Cuda` | NVIDIA GPU memory. |
+| `Metal` | Apple GPU memory (`mps`). |
+| `Unknown` | Any other device. |
 
 ## Python API coverage
 
 ~55 of the ~700 methods on `torch.Tensor` are wrapped.
 
-**Notable gaps:** index/slice access (`tensor[i, j]`), in-place (`_`-suffixed) variants, `topk`, `gather`, `scatter`, color bars, and sparse/complex tensor operations.
+**Notable gaps:** index/slice access (`tensor[i, j]`), in-place (`_`-suffixed) variants, `topk`, `gather`, `scatter`, model loading and inference, bfloat16, and sparse tensor operations.
 
 ## Supported frameworks
 

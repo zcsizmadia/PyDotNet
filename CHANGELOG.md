@@ -104,6 +104,14 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **`PyTorchTensor.Max(dim)` and `Min(dim)` returned a broken tensor.** torch returns a
+  `(values, indices)` named tuple there, which was wrapped as a tensor with an empty shape
+  and an unknown dtype. They now return the values; the new `MaxWithIndices` and
+  `MinWithIndices` return both. ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **The `docs/torch.md` quick start didn't compile**: it used `a + b` and `a * 2f + b`, and
+  `PyTorchTensor` had no operators. It now has `+ - * /` (tensor or scalar on either side)
+  and unary `-`, with `Add`, `Subtract`, `Multiply` and `Divide` overloads taking a scalar.
+  ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
 - **The hosted service shut down a runtime it didn't start.** With `InitializeOnStartup =
   false`, the option for when something else owns the runtime, stopping the host still
   drained and shut it down; so did a runtime already running when the host started. The
