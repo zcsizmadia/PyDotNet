@@ -16,6 +16,11 @@ internal static partial class Log
         Message = "PyDotNet: initialization skipped — InitializeOnStartup is false.")]
     internal static partial void InitializationSkipped(this ILogger logger);
 
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "PyDotNet: the runtime was already running; the host will leave shutting it down to whoever initialized it.")]
+    internal static partial void AlreadyRunning(this ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "PyDotNet initialized: {Configuration}")]
     internal static partial void RuntimeInitialized(
         this ILogger logger,
