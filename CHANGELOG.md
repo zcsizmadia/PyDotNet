@@ -23,6 +23,17 @@ previously published version, and the build fails on an unintended breaking API 
   `PreloadModules` are imported when the host starts; either failing fails startup, and the
   versions found appear in the health check and `PyDotNetStartupReport`. `PyDotNetOptions` is
   validated at startup too (`ValidateOnStart`), reporting every bad setting by name. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
+- **NumPy: comparisons and boolean masks.** `NdArray.Greater`, `GreaterOrEqual`, `Less`,
+  `LessOrEqual`, `Equal` and `NotEqual` (with an array or a scalar) return `bool` masks;
+  `&`, `|` and `~` combine them; `Any`, `All` and `CountNonzero` summarise them; and
+  `Select(mask)` and `SetWhere(mask, value)` read and write through them (`a[mask]`,
+  `a[mask] = value`). ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
+- **Matplotlib: save options, stream output, and more figure and axes calls.**
+  `SaveOptions` (`Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox`, which can be
+  turned off for an image of exactly width × height × dpi pixels); `Figure.SaveTo` and
+  `SaveToAsync` write to a `Stream`; `Figure.SupTitle` and `UseConstrainedLayout`;
+  `Axes.Barh`, `AxHLine`, `AxVLine` and `Legend(location)`; and `AsPyObject()` on `Figure`
+  and `Axes` for anything not wrapped. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
 
 - **PyDotNet.Arrow: Arrow tables in exported methods (preview).** A new package.
   - With it referenced, exported methods take and return Apache.Arrow `RecordBatch` and

@@ -48,6 +48,41 @@ public sealed class Figure : IDisposable
     public byte[] SaveToPdf() => SaveToBytes("pdf", dpi: 72);
 
     /// <summary>
+    /// Sets a title over the whole figure (<c>fig.suptitle</c>), above the axes' own titles.
+    /// </summary>
+    /// <param name="title">The title text.</param>
+    public void SupTitle(string title)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var suptitle = _fig.GetAttr("suptitle");
+        using var _ = suptitle.Call(title);
+    }
+
+    /// <summary>
+    /// Switches the figure to the constrained layout engine
+    /// (<c>fig.set_layout_engine('constrained')</c>), which keeps titles, labels, legends
+    /// and color bars from overlapping as the figure is drawn. Unlike <see cref="Tight"/>,
+    /// which adjusts once, it applies on every render.
+    /// </summary>
+    public void UseConstrainedLayout()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var setEngine = _fig.GetAttr("set_layout_engine");
+        using var _ = setEngine.Call("constrained");
+    }
+
+    /// <summary>
+    /// Returns the underlying <c>matplotlib.figure.Figure</c>, for calls this wrapper doesn't
+    /// cover. It shares this figure's lifetime; do not dispose it.
+    /// </summary>
+    public PyObject AsPyObject()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _fig;
+    }
+
+    /// <summary>
     /// Calls <c>fig.tight_layout()</c> to automatically adjust subplot parameters
     /// so that the subplots fit into the figure area without overlapping.
     /// </summary>
@@ -74,8 +109,18 @@ public sealed class Figure : IDisposable
     /// <param name="format">Matplotlib output format: <c>"png"</c>, <c>"svg"</c>, <c>"pdf"</c>, etc.</param>
     /// <param name="dpi">Dots per inch (ignored for vector formats).</param>
     public byte[] SaveToBytes(string format = "png", int dpi = 150)
+        => SaveToBytes(format, new SaveOptions { Dpi = dpi });
+
+    /// <summary>
+    /// Renders the figure to a byte array in the given format, with
+    /// <paramref name="options"/> for resolution, transparency, background and trimming.
+    /// </summary>
+    /// <param name="format">Matplotlib output format: <c>"png"</c>, <c>"svg"</c>, <c>"pdf"</c>, etc.</param>
+    /// <param name="options">How to save.</param>
+    public byte[] SaveToBytes(string format, SaveOptions options)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(format);
+        ArgumentNullException.ThrowIfNull(options);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         using var gil = new GilScope();
@@ -105,7 +150,7 @@ public sealed class Figure : IDisposable
         try
         {
             // fig.savefig(buf, format=format, dpi=dpi, bbox_inches='tight')
-            CallSaveFig(buf, format, dpi);
+            CallSaveFig(buf, format, options);
 
             // buf.seek(0)
             SeekToStart(buf);
@@ -119,9 +164,43 @@ public sealed class Figure : IDisposable
         }
     }
 
+    /// <summary>
+    /// Renders the figure and writes it to <paramref name="destination"/>, for example an
+    /// HTTP response body. The stream is written after the GIL is released.
+    /// </summary>
+    /// <param name="destination">A writable stream; it's left open.</param>
+    /// <param name="format">Matplotlib output format: <c>"png"</c>, <c>"svg"</c>, <c>"pdf"</c>, etc.</param>
+    /// <param name="options">How to save; <see langword="null"/> for the defaults.</param>
+    public void SaveTo(Stream destination, string format = "png", SaveOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        var bytes = SaveToBytes(format, options ?? new SaveOptions());
+        destination.Write(bytes, 0, bytes.Length);
+    }
+
+    /// <summary>
+    /// Renders the figure and writes it to <paramref name="destination"/> asynchronously.
+    /// Rendering happens before the first await, holding the GIL; only the write is
+    /// asynchronous.
+    /// </summary>
+    /// <param name="destination">A writable stream; it's left open.</param>
+    /// <param name="format">Matplotlib output format: <c>"png"</c>, <c>"svg"</c>, <c>"pdf"</c>, etc.</param>
+    /// <param name="options">How to save; <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    public Task SaveToAsync(
+        Stream destination,
+        string format = "png",
+        SaveOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        var bytes = SaveToBytes(format, options ?? new SaveOptions());
+        return destination.WriteAsync(bytes, cancellationToken).AsTask();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    private void CallSaveFig(IntPtr buf, string format, int dpi)
+    private void CallSaveFig(IntPtr buf, string format, SaveOptions options)
     {
         var savefig = NativeMethods.PyObject_GetAttrString(_fig.Handle, "savefig");
         if (savefig == IntPtr.Zero)
@@ -131,20 +210,34 @@ public sealed class Figure : IDisposable
 
         try
         {
-            // Build kwargs: {format: ..., dpi: ..., bbox_inches: 'tight'}
+            // Build kwargs: {format, dpi, transparent[, facecolor][, bbox_inches: 'tight']}
             var kw = NativeMethods.PyDict_New();
 
             var pyFormat = NativeMethods.PyUnicode_FromString(format);
             _ = NativeMethods.PyDict_SetItemString(kw, "format", pyFormat);
             NativeMethods.Py_DecRef(pyFormat);
 
-            var pyDpi = NativeMethods.PyLong_FromLong(dpi);
+            var pyDpi = NativeMethods.PyLong_FromLong(options.Dpi);
             _ = NativeMethods.PyDict_SetItemString(kw, "dpi", pyDpi);
             NativeMethods.Py_DecRef(pyDpi);
 
-            var pyTight = NativeMethods.PyUnicode_FromString("tight");
-            _ = NativeMethods.PyDict_SetItemString(kw, "bbox_inches", pyTight);
-            NativeMethods.Py_DecRef(pyTight);
+            var pyTransparent = NativeMethods.PyBool_FromLong(options.Transparent ? 1 : 0);
+            _ = NativeMethods.PyDict_SetItemString(kw, "transparent", pyTransparent);
+            NativeMethods.Py_DecRef(pyTransparent);
+
+            if (options.FaceColor is not null)
+            {
+                var pyFace = NativeMethods.PyUnicode_FromString(options.FaceColor);
+                _ = NativeMethods.PyDict_SetItemString(kw, "facecolor", pyFace);
+                NativeMethods.Py_DecRef(pyFace);
+            }
+
+            if (options.TightBoundingBox)
+            {
+                var pyTight = NativeMethods.PyUnicode_FromString("tight");
+                _ = NativeMethods.PyDict_SetItemString(kw, "bbox_inches", pyTight);
+                NativeMethods.Py_DecRef(pyTight);
+            }
 
             // args tuple: (buf,)
             var args = NativeMethods.PyTuple_New(1);

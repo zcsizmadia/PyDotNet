@@ -145,6 +145,11 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `Fill(double value)` | In-place fill with a constant. |
 | `SumAsync / MeanAsync / StdAsync / MinAsync / MaxAsync` | Async thread-pool reducers. |
 | `+  −  ×  /` | Element-wise operators (NdArray and scalar). |
+| `Greater`, `GreaterOrEqual`, `Less`, `LessOrEqual`, `Equal`, `NotEqual` | Element-wise comparison with an array or a scalar; returns a `bool` array (a mask). Named methods, because C# `==` on a class means reference equality. |
+| `&  \|  ~` (`BitwiseAnd`, `BitwiseOr`, `OnesComplement`) | Combine masks: logical on `bool`, bitwise on integers. |
+| `Any()` / `All()` / `CountNonzero()` | Whether any / every element is true, and how many are. |
+| `Select(mask)` | `a[mask]`: the selected elements as a new 1-D array. |
+| `SetWhere(mask, value)` | `a[mask] = value`, in place. |
 | `AsPyObject()` | Access the raw `PyObject` for advanced interop. |
 
 ### `NumpyRandom`
@@ -193,6 +198,22 @@ using var C  = AB + bias;
 using var data = np.Random.Normal(new long[] { 100_000 }, loc: 50.0, scale: 15.0);
 using var z    = (data - data.Mean()) / data.Std();
 // z is now standardised: mean ≈ 0, std ≈ 1
+```
+
+### Masks: filter and clip
+
+```csharp
+using var prices = np.FromSpan<double>(new[] { 12.0, -1, 30, 7, 55 });
+
+using var valid = prices.Greater(0);
+using var cheap = prices.Less(20);
+using var both  = valid & cheap;
+
+int n = (int)both.CountNonzero();          // 2
+using var picked = prices.Select(both);     // [12, 7]
+
+using var negative = ~valid;
+prices.SetWhere(negative, 0);               // [12, 0, 30, 7, 55], in place
 ```
 
 ### Parallel async reductions
