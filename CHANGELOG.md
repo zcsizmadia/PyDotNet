@@ -104,6 +104,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **Matplotlib figures were never closed.** Figures are created through `plt.subplots`,
+  which registers them with pyplot's figure manager, and nothing called `plt.close`, so every
+  figure stayed alive for the life of the process (and Matplotlib warns past 20). `Figure.Dispose`
+  now closes it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
+- **`Figure.Tight()` ignored a failed `tight_layout`**, leaving the Python error set for the
+  next call; it now throws it. ([#197](https://github.com/zcsizmadia/PyDotNet/issues/197))
 - **`NumpyModule.FromMemory` unpinned memory NumPy could still reach.** The pin was released
   when the `NdArray` was disposed, so a view or Python reference taken from the array kept
   pointing at memory the GC was free to move. The memory is now lent through a `memoryview`

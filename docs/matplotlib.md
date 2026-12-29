@@ -1,6 +1,6 @@
 # PyDotNet.Matplotlib
 
-A typed Matplotlib plugin for [PyDotNet](https://github.com/zcsizmadia/PyDotNet) — render line, scatter, bar, and histogram charts to PNG, SVG, or PDF byte arrays from any .NET thread using the headless **Agg** backend.
+A typed Matplotlib plugin for [PyDotNet](https://github.com/zcsizmadia/PyDotNet) — render line, scatter, bar, histogram, image and other charts to PNG, SVG, or PDF byte arrays from any .NET thread using the headless **Agg** backend.
 
 ## Installation
 
@@ -62,13 +62,13 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 
 | Member | Description |
 |--------|-------------|
-| `Axes` | The single `Axes` subplot for this figure. |
+| `Axes` | The figure's `Axes`; for `Subplots`, the top-left one (`axes[0, 0]`). |
 | `SaveToPng(int dpi = 150)` | Renders to PNG and returns the raw bytes. |
 | `SaveToSvg()` | Renders to SVG and returns the raw bytes. |
 | `SaveToPdf()` | Renders to PDF and returns the raw bytes (72 dpi). |
-| `SaveToBytes(string format, int dpi)` | Generic render: `"png"`, `"svg"`, `"pdf"`, etc. |
+| `SaveToBytes(string format, int dpi)` | Generic render: `"png"`, `"svg"`, `"pdf"`, etc. All save methods trim surrounding whitespace (`bbox_inches='tight'`), so a PNG is usually smaller than width × height × dpi pixels. |
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
-| `Dispose()` | Releases the Python figure object. |
+| `Dispose()` | Closes the figure (`plt.close(fig)`), so pyplot no longer holds it, and releases it. |
 
 ### `Axes`
 
@@ -98,8 +98,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `Grid(bool visible = true)` | `ax.grid(...)` | Toggle background grid. |
 | `SetXLim(double min, double max)` | `ax.set_xlim(...)` | X-axis display range. |
 | `SetYLim(double min, double max)` | `ax.set_ylim(...)` | Y-axis display range. |
-| `SetXScale(string scale)` | `ax.set_xscale(...)` | Axis scale: `"linear"` or `"log"`. |
-| `SetYScale(string scale)` | `ax.set_yscale(...)` | Axis scale: `"linear"` or `"log"`. |
+| `SetXScale(string scale)` | `ax.set_xscale(...)` | Axis scale: `"linear"`, `"log"`, `"symlog"` or `"logit"`. |
+| `SetYScale(string scale)` | `ax.set_yscale(...)` | Axis scale: `"linear"`, `"log"`, `"symlog"` or `"logit"`. |
 | `Annotate(string text, double x, double y)` | `ax.annotate(...)` | Add a text annotation at `(x, y)`. |
 | `Twinx()` | `ax.twinx()` | Create a second `Axes` sharing the x-axis (right y-axis). |
 
