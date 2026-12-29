@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: colour bars, heatmap options and date axes.** `Axes.Imshow(data,
+  HeatmapOptions)` takes `VMin`/`VMax`, `Interpolation` and `Origin` and returns an
+  `AxesImage`, which `Figure.Colorbar` takes; `Axes.Plot(DateTime[], double[])` plots a
+  time series and `SetXDateFormat` labels it. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
+
 - **Hosting: required packages, preloaded modules, and option validation at startup.**
   `RequiredPackages` (such as `numpy>=2,<3`) are checked through `importlib.metadata` and
   `PreloadModules` are imported when the host starts; either failing fails startup, and the

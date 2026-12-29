@@ -60,6 +60,26 @@ public sealed class Figure : IDisposable
     }
 
     /// <summary>
+    /// Adds a colour bar for <paramref name="image"/> beside its axes (<c>fig.colorbar</c>),
+    /// showing which colour stands for which value.
+    /// </summary>
+    /// <param name="image">An image from <see cref="Axes.Imshow(double[,], HeatmapOptions)"/>.</param>
+    /// <param name="label">Optional label along the bar.</param>
+    public void Colorbar(AxesImage image, string? label = null)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var colorbar = _fig.GetAttr("colorbar");
+        using var bar = colorbar.Call(image.AsPyObject());
+        if (label is not null)
+        {
+            using var setLabel = bar.GetAttr("set_label");
+            using var _ = setLabel.Call(label);
+        }
+    }
+
+    /// <summary>
     /// Switches the figure to the constrained layout engine
     /// (<c>fig.set_layout_engine('constrained')</c>), which keeps titles, labels, legends
     /// and color bars from overlapping as the figure is drawn. Unlike <see cref="Tight"/>,

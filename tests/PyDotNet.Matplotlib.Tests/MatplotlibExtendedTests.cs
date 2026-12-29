@@ -351,4 +351,83 @@ public sealed class MatplotlibExtendedTests
         using var loc = legend.GetAttr("_loc");
         await Assert.That(loc.As<int>()).IsEqualTo(2); // matplotlib's code for "upper left"
     }
+
+    // ── Heatmap options, colorbar, dates (#209) ───────────────────────────
+
+    [Test]
+    public async Task Imshow_WithOptions_ReturnsTheImage_WithScaleAndOrigin()
+    {
+        using var fig = _plt!.Figure();
+        using var image = fig.Axes.Imshow(Heatmap4x4, new HeatmapOptions
+        {
+            ColorMap = "coolwarm",
+            VMin = 0,
+            VMax = 20,
+            Interpolation = "nearest",
+            Origin = "lower",
+        });
+
+        using var getClim = image.AsPyObject().GetAttr("get_clim");
+        using var clim = getClim.Call();
+        using var low = clim[0];
+        using var high = clim[1];
+        using var origin = image.AsPyObject().GetAttr("origin");
+        using var cmap = image.AsPyObject().GetAttr("cmap");
+        using var cmapName = cmap.GetAttr("name");
+
+        await Assert.That(low.As<double>()).IsEqualTo(0d);
+        await Assert.That(high.As<double>()).IsEqualTo(20d);
+        await Assert.That(origin.As<string>()).IsEqualTo("lower");
+        await Assert.That(cmapName.As<string>()).IsEqualTo("coolwarm");
+    }
+
+    [Test]
+    public async Task Colorbar_AddsAnAxes_WithTheLabel()
+    {
+        using var fig = _plt!.Figure();
+        using var image = fig.Axes.Imshow(Heatmap4x4, new HeatmapOptions());
+
+        fig.Colorbar(image, label: "temperature");
+
+        using var axes = fig.AsPyObject().GetAttr("axes");
+        await Assert.That(axes.Length).IsEqualTo(2L);
+        using var bar = axes[1];
+        using var getYLabel = bar.GetAttr("get_ylabel");
+        using var ylabel = getYLabel.Call();
+        await Assert.That(ylabel.As<string>()).IsEqualTo("temperature");
+        await Assert.That(fig.SaveToPng(dpi: 30).Length).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task Plot_WithDates_UsesADateAxis_AndTheFormat()
+    {
+        using var fig = _plt!.Figure();
+        DateTime[] days =
+        [
+            new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            new(2026, 1, 2),
+            new(2026, 1, 3, 12, 0, 0, DateTimeKind.Local),
+        ];
+
+        fig.Axes.Plot(days, [1.0, 3.0, 2.0], label: "orders");
+        fig.Axes.SetXDateFormat("%Y-%m-%d");
+
+        using var lines = fig.Axes.AsPyObject().GetAttr("lines");
+        using var line = lines[0];
+        using var getXData = line.GetAttr("get_xdata");
+        using var xdata = getXData.Call();
+        using var first = xdata[0];
+        using var iso = first.GetAttr("isoformat");
+        using var firstText = iso.Call();
+
+        using var xaxis = fig.Axes.AsPyObject().GetAttr("xaxis");
+        using var getFormatter = xaxis.GetAttr("get_major_formatter");
+        using var formatter = getFormatter.Call();
+        using var fmt = formatter.GetAttr("fmt");
+
+        // Wall-clock values, whatever the Kind.
+        await Assert.That(firstText.As<string>()).IsEqualTo("2026-01-01T00:00:00");
+        await Assert.That(fmt.As<string>()).IsEqualTo("%Y-%m-%d");
+        await Assert.That(fig.SaveToPng(dpi: 30).Length).IsGreaterThan(0);
+    }
 }
