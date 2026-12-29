@@ -104,6 +104,14 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **`PyTorchTensor.Max(dim)` and `Min(dim)` returned a broken tensor.** torch returns a
+  `(values, indices)` named tuple there, which was wrapped as a tensor with an empty shape
+  and an unknown dtype. They now return the values; the new `MaxWithIndices` and
+  `MinWithIndices` return both. ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
+- **The `docs/torch.md` quick start didn't compile**: it used `a + b` and `a * 2f + b`, and
+  `PyTorchTensor` had no operators. It now has `+ - * /` (tensor or scalar on either side)
+  and unary `-`, with `Add`, `Subtract`, `Multiply` and `Divide` overloads taking a scalar.
+  ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
 - **`PyTorchTensor.FromArray` freed memory twice when torch could not be used.** When `import
   torch` failed, or `torch.from_dlpack` was missing, the DLPack capsule was released (which
   frees the pin and the native tensor block) and then both were freed again, corrupting the

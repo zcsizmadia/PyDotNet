@@ -1,5 +1,6 @@
 using PyDotNet.Runtime;
 using PyDotNet.Torch.Tests.Infrastructure;
+using PyDotNet.Types;
 
 namespace PyDotNet.Torch.Tests;
 
@@ -59,23 +60,105 @@ public sealed class TorchExtendedTests
         await Assert.That(result.Item<float>()).IsEqualTo(3.0f);
     }
 
+    private static readonly float[] Grid23 = [1f, 5f, 3f, 4f, 2f, 6f]; // [[1, 5, 3], [4, 2, 6]]
+
     [Test]
-    public async Task Min_AlongDim0_ReturnsValuesNotNamedTuple()
+    public async Task Min_AlongDim0_ReturnsTheValuesTensor()
     {
-        // 2-D tensor: min along dim=0 returns a named-tuple with .values and .indices.
-        // We call [0] to get the values tensor (first element of the named tuple).
-        using var t = PyTorchTensor.Zeros(_interp!, Shape2D23);
-        // Just verify the call does not throw.
+        // torch.min(t, 0) returns a (values, indices) named tuple; Min(dim) used to wrap the
+        // tuple itself as a tensor, with an empty shape and an unknown dtype (#194).
+        using var t = PyTorchTensor.FromArray(_interp!, Grid23, Shape2D23);
         using var result = t.Min(0);
-        await Assert.That(result).IsNotNull();
+
+        await Assert.That(string.Join(",", result.Shape)).IsEqualTo("3");
+        await Assert.That(result.DataType).IsEqualTo(TensorDataType.Float32);
+        await Assert.That(string.Join(",", result.ToArray<float>())).IsEqualTo("1,2,3");
     }
 
     [Test]
-    public async Task Max_AlongDim0_DoesNotThrow()
+    public async Task Max_AlongDim1_ReturnsTheValuesTensor()
     {
-        using var t = PyTorchTensor.Ones(_interp!, Shape2D23);
-        using var result = t.Max(0);
-        await Assert.That(result).IsNotNull();
+        using var t = PyTorchTensor.FromArray(_interp!, Grid23, Shape2D23);
+        using var result = t.Max(1);
+
+        await Assert.That(string.Join(",", result.Shape)).IsEqualTo("2");
+        await Assert.That(string.Join(",", result.ToArray<float>())).IsEqualTo("5,6");
+    }
+
+    [Test]
+    public async Task MaxWithIndices_ReturnsValuesAndIndices()
+    {
+        using var t = PyTorchTensor.FromArray(_interp!, Grid23, Shape2D23);
+        var (values, indices) = t.MaxWithIndices(0);
+        using (values)
+        using (indices)
+        {
+            await Assert.That(string.Join(",", values.ToArray<float>())).IsEqualTo("4,5,6");
+            await Assert.That(indices.DataType).IsEqualTo(TensorDataType.Int64);
+            await Assert.That(string.Join(",", indices.ToArray<long>())).IsEqualTo("1,0,1");
+        }
+    }
+
+    [Test]
+    public async Task MinWithIndices_ReturnsValuesAndIndices()
+    {
+        using var t = PyTorchTensor.FromArray(_interp!, Grid23, Shape2D23);
+        var (values, indices) = t.MinWithIndices(1);
+        using (values)
+        using (indices)
+        {
+            await Assert.That(string.Join(",", values.ToArray<float>())).IsEqualTo("1,2");
+            await Assert.That(string.Join(",", indices.ToArray<long>())).IsEqualTo("0,1");
+        }
+    }
+
+    // ── Operators (#194) ──────────────────────────────────────────────────
+
+    [Test]
+    public async Task Operators_MatchTheDocumentedQuickStart()
+    {
+        // docs/torch.md shows a + b and a * 2f + b; neither compiled before.
+        using var a = PyTorchTensor.FromArray(_interp!, Grid23, Shape2D23);
+        using var b = PyTorchTensor.Ones(_interp!, Shape2D23);
+
+        using var sum = a + b;
+        using var scaled = a * 2f;
+        using var combined = scaled + b;
+
+        await Assert.That(string.Join(",", sum.ToArray<float>())).IsEqualTo("2,6,4,5,3,7");
+        await Assert.That(string.Join(",", combined.ToArray<float>())).IsEqualTo("3,11,7,9,5,13");
+    }
+
+    [Test]
+    public async Task Operators_ScalarOnEitherSide()
+    {
+        float[] data = [1f, 2f, 4f];
+        using var t = PyTorchTensor.FromArray(_interp!, data, Shape1D3);
+
+        using var minus = t - 1;
+        using var rminus = 10 - t;
+        using var div = t / 2;
+        using var rdiv = 8 / t;
+        using var radd = 1 + t;
+        using var rmul = 3 * t;
+        using var neg = -t;
+        using var diff = t - t;
+        using var quotient = t / t;
+        using var product = t * t;
+
+        await Assert.That(string.Join(",", minus.ToArray<float>())).IsEqualTo("0,1,3");
+        await Assert.That(string.Join(",", rminus.ToArray<float>())).IsEqualTo("9,8,6");
+        await Assert.That(string.Join(",", div.ToArray<float>())).IsEqualTo("0.5,1,2");
+        await Assert.That(string.Join(",", rdiv.ToArray<float>())).IsEqualTo("8,4,2");
+        await Assert.That(string.Join(",", radd.ToArray<float>())).IsEqualTo("2,3,5");
+        await Assert.That(string.Join(",", rmul.ToArray<float>())).IsEqualTo("3,6,12");
+        await Assert.That(string.Join(",", neg.ToArray<float>())).IsEqualTo("-1,-2,-4");
+        await Assert.That(string.Join(",", diff.ToArray<float>())).IsEqualTo("0,0,0");
+        await Assert.That(string.Join(",", quotient.ToArray<float>())).IsEqualTo("1,1,1");
+        await Assert.That(string.Join(",", product.ToArray<float>())).IsEqualTo("1,4,16");
+
+        // A scalar keeps the tensor's dtype (float32), as torch does.
+        await Assert.That(div.DataType).IsEqualTo(TensorDataType.Float32);
     }
 
     // ── Reductions: ArgMin / ArgMax ───────────────────────────────────────
