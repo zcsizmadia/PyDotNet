@@ -120,4 +120,12 @@ internal static class Diagnostics
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UnsupportedRecord = new(
+        "PYR001",
+        "Type cannot have a generated DataFrame materializer",
+        "'{0}' cannot be marked [DataFrameRecord]: {1}. Remove the attribute to read it through reflection, or change it.",
+        "PyDotNet.DataFrames",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }

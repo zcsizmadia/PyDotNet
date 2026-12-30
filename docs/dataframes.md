@@ -442,6 +442,28 @@ The columns are read a batch at a time through the typed `RecordBatch` readers, 
 boxing. Building each object uses reflection, annotated so it stays trim-safe, and boxes the
 values on their way into the constructor and setters.
 
+### Generated materializers
+
+Mark the type `[DataFrameRecord]` and the PyDotNet source generator, which comes with the
+PyDotNet package, emits code that reads each column into an array of the member's type and
+calls the constructor and setters directly: no reflection, and no boxing.
+
+```csharp
+[DataFrameRecord]
+public sealed record Person(long Id, string? FirstName, double? Score);
+
+List<Person> people = df.ToRecords<Person>();   // same call, generated code
+```
+
+The rules above apply unchanged. The generated code describes the type's public constructors
+and properties, and the constructor and columns are still chosen at run time against the
+frame's schema, so both paths read the same columns into the same members and fail with the
+same errors. `init` and `required` properties work, set as they are through reflection.
+
+The type can't be generic, abstract or nested in a private type; marking one of those is build
+error `PYR001`. `DataFrameRecords.IsRegistered<T>()` tells whether a type has a generated
+materializer.
+
 ## Lazy queries (Polars)
 
 A `LazyFrame` records steps without running them. `Collect` hands the whole plan to Polars,

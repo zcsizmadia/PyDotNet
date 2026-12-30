@@ -73,11 +73,13 @@ internal static class GeneratorHarness
     }
 
     /// <param name="arrow">Whether the compilation references PyDotNet.Arrow.</param>
+    /// <param name="generator">The generator to run; <see cref="PyExportGenerator"/> by default.</param>
     internal static Result Run(
         string source,
         string assemblyName = "Sample.Library",
         DocumentationMode documentation = DocumentationMode.None,
-        bool arrow = false)
+        bool arrow = false,
+        IIncrementalGenerator? generator = null)
     {
         var options = new CSharpParseOptions(LanguageVersion.Preview, documentation);
         var compilation = CSharpCompilation.Create(
@@ -87,7 +89,7 @@ internal static class GeneratorHarness
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new PyExportGenerator().AsSourceGenerator()],
+            [(generator ?? new PyExportGenerator()).AsSourceGenerator()],
             parseOptions: options);
 
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);

@@ -2,25 +2,27 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
 
+using PyDotNet.DataFrames.Materialization;
+
 namespace PyDotNet.DataFrames.Internal;
 
 /// <summary>
-/// Materializes the rows of an Arrow stream as instances of a .NET type, for
-/// <see cref="DataFrame.ToRecords{T}"/>.
+/// Materializes the rows of an Arrow stream as instances of a .NET type through reflection,
+/// for <see cref="DataFrame.ToRecords{T}"/> when the type has no generated materializer.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The plan, which column feeds which constructor parameter or property and how its values
-/// convert, is built once from the schema, so a type mismatch fails before any data is read.
-/// Each batch is then read a column at a time through the typed <see cref="RecordBatch"/>
+/// The <see cref="RecordPlan"/>, which column feeds which constructor parameter or property,
+/// is built once from the schema, so a type mismatch fails before any data is read. Each
+/// batch is then read a column at a time through the typed <see cref="RecordBatch"/>
 /// readers, without boxing.
 /// </para>
 /// <para>
 /// Constructing the objects uses reflection, and boxes each value on its way into a
 /// constructor argument or property setter. The members are reached through
 /// <see cref="DynamicallyAccessedMembersAttribute"/>-annotated generics, and nothing here
-/// generates code at run time, so it stays trim- and AOT-safe. A source generator can replace
-/// the reflection step later without changing the reading side.
+/// generates code at run time, so it stays trim- and AOT-safe. A type marked
+/// <see cref="DataFrameRecordAttribute"/> skips all of this for generated code.
 /// </para>
 /// </remarks>
 internal static class RecordMapper
@@ -30,241 +32,130 @@ internal static class RecordMapper
 
     internal static List<T> Read<[DynamicallyAccessedMembers(Members)] T>(ArrowBatchReader reader)
     {
-        var plan = Plan.Create(typeof(T), reader.Schema);
+        var (shape, constructors, properties) = Describe(typeof(T));
+        var plan = RecordPlan.Create(shape, reader.Schema);
+        var constructor = plan.Constructor < 0 ? null : constructors[plan.Constructor];
+        var parameterCount = constructor?.GetParameters().Length ?? 0;
+
+        var bound = plan.Bound;
+        var readers = new Func<RecordBatch, Func<int, object?>>[bound.Length];
+        var allowsNull = new bool[bound.Length];
+        for (var c = 0; c < bound.Length; c++)
+        {
+            var type = shape.Members[bound[c]].Type;
+            var target = Nullable.GetUnderlyingType(type) ?? type;
+            readers[c] = Readers.For(plan.Columns[bound[c]]!.Value, target)!;
+            allowsNull[c] = !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
+        }
+
         var records = new List<T>();
         var rowsBefore = 0L;
 
         foreach (var batch in reader)
         {
             var rows = checked((int)batch.RowCount);
-            var columns = new Func<int, object?>[plan.Bindings.Length];
+            var columns = new Func<int, object?>[bound.Length];
             for (var c = 0; c < columns.Length; c++)
             {
-                columns[c] = plan.Bindings[c].Read(batch);
+                columns[c] = readers[c](batch);
             }
 
-            var arguments = new object?[plan.ConstructorBindings];
+            var arguments = new object?[parameterCount];
             for (var row = 0; row < rows; row++)
             {
-                for (var c = 0; c < plan.ConstructorBindings; c++)
+                for (var c = 0; c < parameterCount; c++)
                 {
-                    arguments[c] = plan.Bindings[c].Value(columns[c], row, rowsBefore);
+                    arguments[c] = Value(c, row);
                 }
 
-                var record = plan.Constructor is { } constructor
+                var record = constructor is not null
                     ? constructor.Invoke(arguments)
                     : Activator.CreateInstance<T>()!;
 
-                for (var c = plan.ConstructorBindings; c < columns.Length; c++)
+                for (var c = parameterCount; c < columns.Length; c++)
                 {
-                    var binding = plan.Bindings[c];
-                    binding.Property!.SetValue(record, binding.Value(columns[c], row, rowsBefore));
+                    properties[bound[c]]!.SetValue(record, Value(c, row));
                 }
 
                 records.Add((T)record);
             }
 
             rowsBefore += rows;
+
+            object? Value(int c, int row)
+            {
+                object? value;
+                try
+                {
+                    value = columns[c](row);
+                }
+                catch (OverflowException ex)
+                {
+                    throw plan.OverflowError(bound[c], rowsBefore + row, ex);
+                }
+
+                return value is null && !allowsNull[c] ? throw plan.NullError(bound[c], rowsBefore + row) : value;
+            }
         }
 
         return records;
     }
 
-    /// <summary>Which column feeds which member, constructor parameters first.</summary>
-    private sealed class Plan
-    {
-        private Plan(ConstructorInfo? constructor, Binding[] bindings, int constructorBindings)
-        {
-            Constructor = constructor;
-            Bindings = bindings;
-            ConstructorBindings = constructorBindings;
-        }
-
-        /// <summary>The constructor to call, or null for a struct's default one.</summary>
-        internal ConstructorInfo? Constructor { get; }
-
-        internal Binding[] Bindings { get; }
-
-        internal int ConstructorBindings { get; }
-
-        internal static Plan Create(
-            [DynamicallyAccessedMembers(Members)] Type type,
-            IReadOnlyList<ColumnInfo> schema)
-        {
-            var constructor = ChooseConstructor(type, schema);
-            var bindings = new List<Binding>();
-            var bound = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var parameter in constructor?.GetParameters() ?? [])
-            {
-                var column = Match(schema, parameter.Name!)!.Value;
-                bindings.Add(Binding.For(type, column, parameter.Name!, parameter.ParameterType, property: null));
-                bound.Add(Normalize(parameter.Name!));
-            }
-
-            var constructorBindings = bindings.Count;
-
-            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            {
-                if (property.GetSetMethod() is null
-                    || property.GetIndexParameters().Length > 0
-                    || bound.Contains(Normalize(property.Name)))
-                {
-                    continue;
-                }
-
-                if (Match(schema, property.Name) is { } column)
-                {
-                    bindings.Add(Binding.For(type, column, property.Name, property.PropertyType, property));
-                }
-            }
-
-            if (bindings.Count == 0 && schema.Count > 0)
-            {
-                throw new InvalidOperationException(
-                    $"No column matches a constructor parameter or settable property of {type.Name}. "
-                    + $"Columns: {string.Join(", ", schema.Select(c => c.Name))}.");
-            }
-
-            return new Plan(constructor, [.. bindings], constructorBindings);
-        }
-
-        /// <summary>
-        /// The public constructor with the most parameters that all match a column. A struct
-        /// with none that match uses its default constructor (null here).
-        /// </summary>
-        private static ConstructorInfo? ChooseConstructor(
-            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type,
-            IReadOnlyList<ColumnInfo> schema)
-        {
-            var constructors = type.GetConstructors()
-                .OrderByDescending(c => c.GetParameters().Length)
-                .ToArray();
-
-            foreach (var constructor in constructors)
-            {
-                if (constructor.GetParameters().All(p => p.Name is { } name && Match(schema, name) is not null))
-                {
-                    return constructor;
-                }
-            }
-
-            if (type.IsValueType)
-            {
-                return null;
-            }
-
-            var closest = constructors.FirstOrDefault();
-            var missing = closest is null
-                ? "it has no public constructor"
-                : "no column matches "
-                    + string.Join(", ", closest.GetParameters()
-                        .Where(p => p.Name is null || Match(schema, p.Name) is null)
-                        .Select(p => $"'{p.Name}'"));
-
-            throw new InvalidOperationException(
-                $"Can't construct {type.Name} from the columns {string.Join(", ", schema.Select(c => c.Name))}: "
-                + $"{missing}.");
-        }
-    }
-
     /// <summary>
-    /// The column whose name equals <paramref name="member"/>, or failing that the single one
-    /// that matches it ignoring case and underscores (<c>first_name</c> for <c>FirstName</c>).
+    /// The type's public constructors and settable properties, as a <see cref="RecordShape"/>,
+    /// with the reflection members behind it: the constructors by index, and each property by
+    /// its member index. The generator describes a <see cref="DataFrameRecordAttribute"/> type
+    /// the same way.
     /// </summary>
-    private static ColumnInfo? Match(IReadOnlyList<ColumnInfo> schema, string member)
+    private static (RecordShape Shape, ConstructorInfo[] Constructors, PropertyInfo?[] Properties) Describe(
+        [DynamicallyAccessedMembers(Members)] Type type)
     {
-        foreach (var column in schema)
+        var constructors = type.GetConstructors()
+            .Where(c => c.GetParameters().All(p => Usable(p.ParameterType)))
+            .ToArray();
+
+        var members = new List<RecordMember>();
+        var properties = new List<PropertyInfo?>();
+        for (var k = 0; k < constructors.Length; k++)
         {
-            if (string.Equals(column.Name, member, StringComparison.Ordinal))
+            foreach (var parameter in constructors[k].GetParameters())
             {
-                return column;
+                members.Add(new RecordMember(parameter.Name ?? string.Empty, parameter.ParameterType, k));
+                properties.Add(null);
             }
         }
 
-        var key = Normalize(member);
-        ColumnInfo? found = null;
-        foreach (var column in schema.Where(c => Normalize(c.Name) == key))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var settable = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .OrderBy(p => Depth(type, p.DeclaringType))
+            .Where(p => p.GetSetMethod() is not null && p.GetIndexParameters().Length == 0 && Usable(p.PropertyType))
+            .Where(p => seen.Add(p.Name));
+        foreach (var property in settable)
         {
-            if (found is not null)
-            {
-                throw new InvalidOperationException(
-                    $"Both '{found.Value.Name}' and '{column.Name}' match '{member}'. Rename one, or "
-                    + "select the columns you need first.");
-            }
-
-            found = column;
+            members.Add(new RecordMember(property.Name, property.PropertyType, -1));
+            properties.Add(property);
         }
 
-        return found;
+        return (new RecordShape(type, constructors.Length, members), constructors, [.. properties]);
     }
 
-    private static string Normalize(string name) =>
-        name.Replace("_", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
-
-    /// <summary>One column feeding one constructor parameter or property.</summary>
-    private sealed class Binding
+    /// <summary>How many base types up <paramref name="declaring"/> is, so a hiding property wins.</summary>
+    private static int Depth(Type type, Type? declaring)
     {
-        private readonly Type _record;
-        private readonly string _member;
-        private readonly Type _type;
-        private readonly bool _allowsNull;
-        private readonly string _column;
-
-        private Binding(Type record, string column, string member, Type type, PropertyInfo? property, Func<RecordBatch, Func<int, object?>> read)
+        var depth = 0;
+        for (var t = type; t is not null && t != declaring; t = t.BaseType)
         {
-            _record = record;
-            _column = column;
-            _member = member;
-            _type = type;
-            _allowsNull = !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
-            Property = property;
-            Read = read;
+            depth++;
         }
 
-        internal PropertyInfo? Property { get; }
-
-        /// <summary>Reads this binding's column from a batch, as a row-indexed accessor.</summary>
-        internal Func<RecordBatch, Func<int, object?>> Read { get; }
-
-        internal static Binding For(Type record, ColumnInfo column, string member, Type type, PropertyInfo? property)
-        {
-            var target = Nullable.GetUnderlyingType(type) ?? type;
-            var read = Readers.For(column, target)
-                ?? throw new InvalidOperationException(
-                    $"Column '{column.Name}' ({Describe(column)}) can't be read into {record.Name}.{member}, "
-                    + $"which is {type.Name}.");
-            return new Binding(record, column.Name, member, type, property, read);
-        }
-
-        internal object? Value(Func<int, object?> column, int row, long rowsBefore)
-        {
-            object? value;
-            try
-            {
-                value = column(row);
-            }
-            catch (OverflowException ex)
-            {
-                throw new OverflowException(
-                    $"Row {rowsBefore + row} of column '{_column}' doesn't fit {_record.Name}.{_member}, "
-                    + $"which is {_type.Name}.",
-                    ex);
-            }
-
-            if (value is null && !_allowsNull)
-            {
-                throw new InvalidOperationException(
-                    $"Row {rowsBefore + row} of column '{_column}' is null, but {_record.Name}.{_member} "
-                    + $"is {_type.Name}, which can't hold it. Make it {_type.Name}?.");
-            }
-
-            return value;
-        }
-
-        private static string Describe(ColumnInfo column) =>
-            column.DType == ColumnDType.Dictionary ? $"Dictionary of {column.ValueType}" : column.DType.ToString();
+        return depth;
     }
+
+    /// <summary>Whether a member of this type can be filled at all: not by-reference, a pointer or a ref struct.</summary>
+    private static bool Usable(Type type) => !type.IsByRef && !type.IsPointer && !type.IsByRefLike;
+
+    /// <summary>Whether a column of this type reads into <paramref name="target"/> (nullable unwrapped).</summary>
+    internal static bool CanRead(ColumnInfo column, Type target) => Readers.For(column, target) is not null;
 
     /// <summary>
     /// The conversions from a column's Arrow type to a member's .NET type. Null when the pair

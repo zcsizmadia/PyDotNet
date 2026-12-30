@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 
 using PyDotNet.DataFrames.Internal;
+using PyDotNet.DataFrames.Materialization;
 using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Runtime;
@@ -245,7 +246,9 @@ public sealed class DataFrame : IDisposable
     /// </para>
     /// <para>
     /// Columns are read without boxing. Building the objects uses reflection, which the
-    /// annotation on <typeparamref name="T"/> keeps trim-safe.
+    /// annotation on <typeparamref name="T"/> keeps trim-safe, unless <typeparamref name="T"/>
+    /// is marked <see cref="DataFrameRecordAttribute"/>: then generated code calls its
+    /// constructor and setters directly, with the same rules and no boxing.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
@@ -259,7 +262,9 @@ public sealed class DataFrame : IDisposable
     public List<T> ToRecords<[DynamicallyAccessedMembers(RecordMapper.Members)] T>()
     {
         using var reader = ToArrowBatches();
-        return RecordMapper.Read<T>(reader);
+        return DataFrameRecords.Find<T>() is { } materializer
+            ? materializer.Read(reader)
+            : RecordMapper.Read<T>(reader);
     }
 
     // ── Mutating operations ───────────────────────────────────────────────
