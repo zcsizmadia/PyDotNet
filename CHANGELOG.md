@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: nulls and booleans in Arrow batches.** `RecordBatch` gains `GetNullCount`,
+  `GetValidity`, `GetNullableColumn<T>` (`long?[]`, `double?[]`, and `bool?[]` for boolean
+  columns), `GetBooleanColumn`, which unpacks the bit-packed layout, and
+  `GetNullableStringColumn`, which keeps nulls apart from empty strings. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 - **Torch: range indexing.** `PyTorchTensor` indexes with one `Range` per leading dimension,
   `t[1..3, .., ^2..]` (also `Slice(...)`), giving a view like Python's `t[1:3, :, -2:]`. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
