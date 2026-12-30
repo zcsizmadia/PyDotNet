@@ -252,6 +252,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **Matplotlib: figures created at the same time could be the same figure.** `Figure()` and
+  `Subplots()` went through `plt.subplots`, whose figure numbering isn't thread-safe: two
+  threads could get the same number, and so one figure, each adding its axes to it. Figures
+  are now created as `matplotlib.figure.Figure` objects, outside pyplot's registry.
 - **A cancelled async call completed before the coroutine had finished.** Cancelling the token
   of `CallAsync` / `EvaluateAsync` completed the .NET task at once, while the coroutine's
   `except CancelledError` and `finally` blocks were still running, and shutdown didn't wait for
