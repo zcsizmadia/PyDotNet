@@ -21,6 +21,11 @@ previously published version, and the build fails on an unintended breaking API 
 - **Half and BFloat16.** `TensorDataType.BFloat16` (`torch.bfloat16`, recognised from torch
   and DLPack, usable in `ToDtype` and the factories), and `System.Half` in
   `PyTorchTensor.FromArray`, `ToArray` and `Item` for float16 tensors. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
+- **Matplotlib: Pcolormesh and Contour.** `Axes.Pcolormesh` (optionally at x/y coordinates)
+  returns a `QuadMesh`, and `Axes.Contour` draws lines or filled bands (`ContourOptions`) and
+  returns a `ContourSet` with `Levels` and `Label()`. `Figure.Colorbar` takes either through
+  the new `IColorMappable`, which `AxesImage` also implements. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
+
 - **Torch: model loading and inference.** `TorchModel` loads a `torch.export` program
   (`LoadExported`), a TorchScript file where torch still supports it, or wraps a Python module
   (`FromPyObject`, with `LoadStateDict` using `weights_only`), and runs it with `Forward`,

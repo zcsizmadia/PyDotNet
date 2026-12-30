@@ -71,6 +71,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SaveTo(Stream, format, options?)` / `SaveToAsync(...)` | Render and write to a stream, such as an HTTP response body. The stream is left open. |
 | `SupTitle(string)` | A title over the whole figure (`fig.suptitle`). |
 | `Colorbar(AxesImage, label?)` | A colour scale beside a heatmap (`fig.colorbar`). |
+| `Colorbar(IColorMappable, label?)` | The same for a `QuadMesh` from `Pcolormesh` or a `ContourSet` from `Contour`. |
 | `UseConstrainedLayout()` | Switches to the constrained layout engine, which keeps labels, titles and legends from overlapping on every render. |
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
 | `AsPyObject()` | The underlying `matplotlib.figure.Figure`, for anything not wrapped. Don't dispose it. |
@@ -103,6 +104,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `Imshow(data, HeatmapOptions)` | `ax.imshow(...)` | Heatmap with `ColorMap`, `Aspect`, `VMin`/`VMax`, `Interpolation` and `Origin`; returns the `AxesImage` for `Figure.Colorbar`. |
 | `Imshow(ReadOnlyMemory<double> data, rows, cols, HeatmapOptions?)` | `ax.imshow(...)` | Zero-copy heatmap from row-major memory. |
 | `Imshow(PyObject array, HeatmapOptions?)` | `ax.imshow(array)` | Heatmap from any 2-D array-like, such as `NdArray.AsPyObject()`, passed as is. |
+| `Pcolormesh(z, colorMap?, vMin?, vMax?)` / `Pcolormesh(x, y, z, ...)` | `ax.pcolormesh(..., shading="auto")` | Coloured cells, row 0 at the bottom; `x`/`y` are cell centres or edges. Returns a `QuadMesh` for `Colorbar`. |
+| `Contour(z, ContourOptions?)` / `Contour(x, y, z, ContourOptions?)` | `ax.contour` / `ax.contourf` | Contour lines, or filled bands with `Filled = true`; `Levels` (a count) or `LevelValues`, `ColorMap` or one `Color`. Returns a `ContourSet` with `Levels` and `Label()`. |
 | `BoxPlot(data, labels)` | `ax.boxplot(...)` | Box-and-whisker plot. |
 | `Pie(values, labels, autopct?)` | `ax.pie(...)` | Pie chart with optional percentage labels. |
 | `VLines(x, yMin, yMax, color?, lineWidth?)` | `ax.vlines(...)` | Vertical lines at each x position. |
