@@ -51,6 +51,56 @@ public sealed class Axes : IDisposable
     }
 
     /// <summary>
+    /// Draws a line chart (<c>ax.plot</c>) with markers, widths and the other
+    /// <see cref="LineOptions"/>.
+    /// </summary>
+    public void Plot(double[] x, double[] y, LineOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(y);
+        ArgumentNullException.ThrowIfNull(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        CallAxesMethod("plot", [x, y], options.ToKwargs());
+    }
+
+    /// <summary>
+    /// Draws a stacked area chart (<c>ax.stackplot</c>): each series in
+    /// <paramref name="series"/> is drawn on top of the ones before it.
+    /// </summary>
+    /// <param name="x">X-axis values.</param>
+    /// <param name="series">One array of Y values per layer, each as long as <paramref name="x"/>.</param>
+    /// <param name="labels">Optional legend label per layer.</param>
+    public void Stackplot(double[] x, double[][] series, string[]? labels = null)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(series);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?>();
+        if (labels is not null) { kwargs["labels"] = labels; }
+        CallAxesMethod("stackplot", [x, series], kwargs);
+    }
+
+    /// <summary>
+    /// Draws one violin per array in <paramref name="data"/> (<c>ax.violinplot</c>), showing
+    /// each distribution's shape, at X positions 1, 2, ….
+    /// </summary>
+    /// <param name="data">One array of values per violin.</param>
+    /// <param name="labels">Optional label under each violin.</param>
+    /// <param name="showMedians">Whether to mark each median.</param>
+    public void Violinplot(double[][] data, string[]? labels = null, bool showMedians = true)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        CallAxesMethod("violinplot", [data], new Dictionary<string, object?> { ["showmedians"] = showMedians });
+        if (labels is not null)
+        {
+            SetXTicks([.. Enumerable.Range(1, data.Length).Select(i => (double)i)], labels);
+        }
+    }
+
+    /// <summary>
     /// Draws a line chart over dates (<c>ax.plot</c>); the X axis becomes a date axis.
     /// </summary>
     /// <remarks>
@@ -147,6 +197,26 @@ public sealed class Axes : IDisposable
         var kwargs = new Dictionary<string, object?>();
         if (color is not null) { kwargs["color"] = color; }
         if (label is not null) { kwargs["label"] = label; }
+
+        CallAxesMethod("bar", [categories, values], kwargs);
+    }
+
+    /// <summary>
+    /// Draws a bar chart (<c>ax.bar</c>) with <see cref="BarOptions"/>; set
+    /// <see cref="BarOptions.Bottom"/> to stack it on another series.
+    /// </summary>
+    public void Bar(string[] categories, double[] values, BarOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(categories);
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?>();
+        if (options.Bottom is not null) { kwargs["bottom"] = options.Bottom; }
+        if (options.Width is { } width) { kwargs["width"] = width; }
+        if (options.Color is not null) { kwargs["color"] = options.Color; }
+        if (options.Label is not null) { kwargs["label"] = options.Label; }
 
         CallAxesMethod("bar", [categories, values], kwargs);
     }
@@ -277,6 +347,26 @@ public sealed class Axes : IDisposable
         var kwargs = new Dictionary<string, object?> { ["yerr"] = yErr, ["fmt"] = fmt };
         if (color is not null) { kwargs["color"] = color; }
         if (label is not null) { kwargs["label"] = label; }
+
+        CallAxesMethod("errorbar", [x, y], kwargs);
+    }
+
+    /// <summary>
+    /// Plots data with vertical and/or horizontal error bars (<c>ax.errorbar</c>).
+    /// </summary>
+    public void ErrorBar(double[] x, double[] y, ErrorBarOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(y);
+        ArgumentNullException.ThrowIfNull(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var kwargs = new Dictionary<string, object?> { ["fmt"] = options.Format };
+        if (options.YErr is not null) { kwargs["yerr"] = options.YErr; }
+        if (options.XErr is not null) { kwargs["xerr"] = options.XErr; }
+        if (options.CapSize is { } cap) { kwargs["capsize"] = cap; }
+        if (options.Color is not null) { kwargs["color"] = options.Color; }
+        if (options.Label is not null) { kwargs["label"] = options.Label; }
 
         CallAxesMethod("errorbar", [x, y], kwargs);
     }
@@ -431,6 +521,61 @@ public sealed class Axes : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(location);
         ObjectDisposedException.ThrowIf(_disposed, this);
         CallAxesMethod("legend", [], new Dictionary<string, object?> { ["loc"] = location });
+    }
+
+    /// <summary>
+    /// Places X ticks at <paramref name="positions"/>, labelled with <paramref name="labels"/>
+    /// if given (<c>ax.set_xticks</c>), and rotates the labels by
+    /// <paramref name="rotation"/> degrees if given, which helps long category names fit.
+    /// </summary>
+    public void SetXTicks(double[] positions, string[]? labels = null, double? rotation = null)
+        => SetTicks("x", positions, labels, rotation);
+
+    /// <summary>
+    /// Places Y ticks at <paramref name="positions"/>, labelled with <paramref name="labels"/>
+    /// if given (<c>ax.set_yticks</c>), rotated by <paramref name="rotation"/> degrees if given.
+    /// </summary>
+    public void SetYTicks(double[] positions, string[]? labels = null, double? rotation = null)
+        => SetTicks("y", positions, labels, rotation);
+
+    /// <summary>Rotates the existing X tick labels by <paramref name="degrees"/> (<c>ax.tick_params(axis='x', labelrotation=...)</c>).</summary>
+    public void RotateXTickLabels(double degrees)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        CallAxesMethod("tick_params", [], new Dictionary<string, object?> { ["axis"] = "x", ["labelrotation"] = degrees });
+    }
+
+    private void SetTicks(string axis, double[] positions, string[]? labels, double? rotation)
+    {
+        ArgumentNullException.ThrowIfNull(positions);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        CallAxesMethod($"set_{axis}ticks", [positions]);
+        if (labels is not null)
+        {
+            CallAxesMethod($"set_{axis}ticklabels", [labels]);
+        }
+
+        if (rotation is { } degrees)
+        {
+            CallAxesMethod("tick_params", [], new Dictionary<string, object?> { ["axis"] = axis, ["labelrotation"] = degrees });
+        }
+    }
+
+    /// <summary>
+    /// Calls any <c>Axes</c> method by name, for those this wrapper doesn't cover, and returns
+    /// the result, which the caller disposes.
+    /// </summary>
+    /// <param name="method">The method name, such as <c>set_facecolor</c>.</param>
+    /// <param name="args">Positional arguments.</param>
+    /// <param name="kwargs">Keyword arguments, or <see langword="null"/>.</param>
+    public PyObject Call(string method, object?[] args, IDictionary<string, object?>? kwargs = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentNullException.ThrowIfNull(args);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _ax.GetAttr(method);
+        return kwargs is null or { Count: 0 } ? fn.Call(args) : fn.Call(args, kwargs);
     }
 
     /// <summary>

@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: more plot options.** `LineOptions` (markers, marker size, line width,
+  alpha), `BarOptions` (`Bottom` for stacked bars, `Width`) and `ErrorBarOptions` (`XErr`,
+  `CapSize`) overloads of `Plot`, `Bar` and `ErrorBar`; `Axes.Stackplot` and `Violinplot`;
+  `SetXTicks`/`SetYTicks` with labels and rotation, and `RotateXTickLabels`; and
+  `Figure.Call`/`Axes.Call` for any method the wrappers don't cover. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
+
 - **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
   a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
   `Inv`, `Solve`, `Det`, `Norm`, `Eig`, `Eigh`, `Svd`, `Qr` and `Lstsq`, throwing
