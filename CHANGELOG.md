@@ -20,6 +20,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 - **Torch: range indexing.** `PyTorchTensor` indexes with one `Range` per leading dimension,
   `t[1..3, .., ^2..]` (also `Slice(...)`), giving a view like Python's `t[1:3, :, -2:]`. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
+- **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
+  `Melt(idColumns, valueColumns, variableName, valueName)` return the same flat frame on pandas
+  and Polars: an explicit aggregate (`first` by default), new columns named by their value as
+  text and sorted, rows sorted by the index, and nulls for missing combinations. ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
 
 - **Torch: `FromMemory` and `CopyTo`.** `PyTorchTensor.FromMemory<T>(interp, Memory<T>, shape)`
   lays a tensor over any .NET memory without copying, and `CopyTo<T>(Span<T>)` copies a tensor
