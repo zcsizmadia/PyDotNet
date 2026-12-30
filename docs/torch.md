@@ -48,7 +48,7 @@ PyRuntime.Shutdown();
 
 ### `FromArray<T>` — .NET array → torch tensor
 
-`FromArray<T>` pins the source array and hands a DLPack capsule to `torch.from_dlpack`. No data is copied — the tensor shares the same memory as the .NET array. The GC handle is released automatically when the tensor is disposed.
+`FromArray<T>` pins the source array and hands a DLPack capsule to `torch.from_dlpack`. No data is copied — the tensor shares the same memory as the .NET array. The pin is released when torch frees the tensor's storage: when this tensor and every view of it are gone.
 
 ```csharp
 float[] weights = new float[3 * 4];
@@ -57,6 +57,23 @@ Random.Shared.NextBytes(MemoryMarshal.AsBytes(weights.AsSpan()));
 using var tensor = PyTorchTensor.FromArray(interp, weights, new[] { 3, 4 });
 // tensor.Shape → [3, 4], tensor.Device → Cpu, tensor.DataType → Float32
 ```
+
+### `FromMemory<T>` — any .NET memory → torch tensor
+
+`FromMemory<T>(interp, Memory<T>, params long[] shape)` does the same for any `Memory<T>`, such as a slice of a larger buffer, a pooled array or memory from a `MemoryManager<T>`. Torch reads and writes it in place. An empty shape gives a 0-d tensor of one element.
+
+```csharp
+float[] frame = ArrayPool<float>.Shared.Rent(3 * 224 * 224);
+using (var input = PyTorchTensor.FromMemory(interp, frame.AsMemory(0, 3 * 224 * 224), 1, 3, 224, 224))
+using (var output = model.Forward(input))
+{
+    // ...
+}
+// Only now: no tensor or view refers to the buffer any more.
+ArrayPool<float>.Shared.Return(frame);
+```
+
+> **Warning:** the memory stays pinned and in use until torch frees the last tensor or view over it, which can outlive the `PyTorchTensor` you disposed: a view kept by a model or a Python variable keeps it alive. Don't return a pooled buffer, or reuse the memory, while anything may still alias it. `Clone()` gives a tensor with its own storage.
 
 ### `ToDLPack()` — tensor → `DLPackTensor`
 
@@ -86,6 +103,15 @@ float[] data = tensor.ToArray<float>();
 ```
 
 If `RequiresGrad` is `true`, the tensor is detached automatically before copying.
+
+### `CopyTo<T>(Span<T>)` — copy into memory you own
+
+`CopyTo` writes the elements into an existing span, in row-major order, so a hot loop can reuse one buffer instead of allocating an array per call. A GPU tensor is copied to the CPU first, a strided view (such as a transpose) is made contiguous first, and a grad-tracking tensor is detached. The span must hold at least `ElementCount` elements, and `T` must match the dtype's element size.
+
+```csharp
+var scores = new float[1000];
+logits.CopyTo<float>(scores);
+```
 
 ## Autograd
 
@@ -330,6 +356,7 @@ All factory methods are `static` and return a new owned tensor.
 | `Cat(interp, tensors[], dim)` | `torch.cat(...)` | Concatenate tensors along an existing dimension. |
 | `Stack(interp, tensors[], dim)` | `torch.stack(...)` | Stack tensors along a new dimension. |
 | `FromArray<T>(interp, data, shape)` | `torch.from_dlpack(...)` | Zero-copy from .NET array via DLPack. |
+| `FromMemory<T>(interp, memory, params shape)` | `torch.from_dlpack(...)` | Zero-copy from any `Memory<T>`; see the pooled-buffer warning above. |
 | `From(PyObject)` | — | Wraps an existing Python `torch.Tensor` object. |
 
 ### `TensorDataType`
