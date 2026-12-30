@@ -18,6 +18,13 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: model loading and inference.** `TorchModel` loads a `torch.export` program
+  (`LoadExported`), a TorchScript file where torch still supports it, or wraps a Python module
+  (`FromPyObject`, with `LoadStateDict` using `weights_only`), and runs it with `Forward`,
+  `ForwardMany` or `ForwardDict` inside `torch.inference_mode()`. `TorchScope` holds
+  `NoGrad`, `InferenceMode` or `Autocast` for a block, checked to end on its own thread, and
+  `TorchDevice` reports CUDA/MPS availability and memory. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+
 - **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
   a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
   `Inv`, `Solve`, `Det`, `Norm`, `Eig`, `Eigh`, `Svd`, `Qr` and `Lstsq`, throwing
