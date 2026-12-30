@@ -23,6 +23,11 @@ previously published version, and the build fails on an unintended breaking API 
   `GetItem<T>`/`SetItem<T>` for single elements. `ToArray<T>` now reads strided views (slices,
   transposes) in logical order instead of refusing them. ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
 
+- **DataFrames: Polars lazy queries.** `PolarsModule.ScanParquet`/`ScanCsv`/`ScanNdjson` and
+  `DataFrame.Lazy()` return a `LazyFrame` with `Select`, `Filter` and `WithColumn` (SQL
+  expressions), `GroupByAgg`, `Join`, `Sort`, `Limit` and `Explain`, run by `Collect` or
+  `CollectAsync` (optionally on the streaming engine) or written with `SinkParquet`/`SinkCsv`;
+  `PolarsModule.Sql` runs SQL over registered frames. ([#205](https://github.com/zcsizmadia/PyDotNet/issues/205))
 - **Matplotlib: more plot options.** `LineOptions` (markers, marker size, line width,
   alpha), `BarOptions` (`Bottom` for stacked bars, `Width`) and `ErrorBarOptions` (`XErr`,
   `CapSize`) overloads of `Plot`, `Bar` and `ErrorBar`; `Axes.Stackplot` and `Violinplot`;

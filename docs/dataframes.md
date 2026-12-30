@@ -91,6 +91,8 @@ PyRuntime.Shutdown();
 | `ReadJson(path)` | Calls `polars.read_json(path)`. |
 | `FromArrow(PyObject)` | A frame from Arrow data: an `ArrowExport` stream, a `pyarrow.Table` or `RecordBatch`, or anything with `__arrow_c_stream__`. |
 | `Concat(params DataFrame[])` | Stacks frames vertically (`pl.concat(..., how="vertical")`); same columns, order and types. |
+| `ScanParquet(path)` / `ScanCsv(path)` / `ScanNdjson(path)` | Start a [lazy query](#lazy-queries-polars) over a file or glob. |
+| `Sql(query, tables)` | A lazy SQL query over `DataFrame`s or `LazyFrame`s registered by name (`pl.SQLContext`). |
 | `Module` | The underlying `polars` module `PyObject`. |
 
 ### `DataFrame`
@@ -304,6 +306,52 @@ here so the caller writes it once.
 objects on both backends: pandas defaults `to_json` to a column-oriented layout and polars
 writes rows, so the orientation is stated explicitly and the output is readable by something
 that does not know which library wrote it.
+
+## Lazy queries (Polars)
+
+A `LazyFrame` records steps without running them. `Collect` hands the whole plan to Polars,
+which optimizes it (filters and column selection are pushed down into the file scan, so a
+Parquet scan reads only the row groups and columns it needs) and runs it in Rust without
+holding the GIL.
+
+```csharp
+using var pl = PolarsModule.Import(interp);
+
+using var scan    = pl.ScanParquet("sales/*.parquet");
+using var eu      = scan.Filter("region = 'EU' AND amount > 100");
+using var gross   = eu.WithColumn("gross", "amount * 1.2");
+using var byMonth = gross.GroupByAgg(["month"], DataFrameAggregation.Sum("gross", "total"));
+using var sorted  = byMonth.Sort(new DataFrameSortKey("month"));
+using var result  = await sorted.CollectAsync();
+```
+
+Predicates and computed columns are Polars SQL expressions (`pl.sql_expr`); one Polars
+can't parse throws `ArgumentException`. Each step returns a new `LazyFrame` that the caller
+disposes; disposing one doesn't affect the frames built from it.
+
+| Member | Polars | Description |
+|---|---|---|
+| `DataFrame.Lazy()` | `df.lazy()` | Start from an eager Polars frame; a pandas frame throws `NotSupportedException`. |
+| `Select(columns)` | `select` | Keep these columns, in this order. |
+| `Filter(predicate)` | `filter(pl.sql_expr(...))` | Keep matching rows. |
+| `WithColumn(name, expression)` | `with_columns(pl.sql_expr(...).alias(name))` | Add or replace a computed column. |
+| `GroupByAgg(keys, aggregations)` | `group_by(..., maintain_order=True).agg(...)` | Same naming as the eager `GroupBy(...).Agg(...)`. |
+| `Join(other, on, how)` | `join` | Join with another `LazyFrame`. |
+| `Sort(keys)` / `Limit(n)` | `sort` / `limit` | Order and truncate. |
+| `Explain()` | `explain()` | The optimized plan, to check what was pushed down. |
+| `Collect(streaming)` | `collect()` | Run the query. `streaming: true` uses Polars' streaming engine (`engine="streaming"`), which processes batches and handles data larger than memory. |
+| `CollectAsync(streaming, token)` | `collect()` on the thread pool | The token is checked before the query starts; a running query can't be stopped and finishes in the background. |
+| `SinkParquet(path)` / `SinkCsv(path)` | `sink_parquet` / `sink_csv` | Run the query and write the result without collecting it in memory. |
+| `AsPyObject()` | | The underlying `polars.LazyFrame`; don't dispose it. |
+
+SQL over several frames:
+
+```csharp
+using var query = pl.Sql(
+    "SELECT s.region, SUM(s.amount) AS total FROM sales s GROUP BY s.region",
+    new Dictionary<string, LazyFrame> { ["sales"] = scan });
+using var totals = query.Collect();
+```
 
 ## Arrow tables
 
