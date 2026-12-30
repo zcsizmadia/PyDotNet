@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: safetensors.** `TorchModel.LoadSafetensors(path, strict)` loads a `.safetensors`
+  file into a module, restoring tied weights, and `TorchSafetensors.Load` / `Save` read and
+  write named tensors, with header metadata. Both need the `safetensors` package.
+  ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+
 - **Torch: create tensors on a device.** `Zeros`, `Ones`, `Empty`, `Full`, `Arange`,
   `Linspace` and `FromArray` have overloads taking a `string device` (`"cuda"`, `"mps"`, …).
   The factories allocate directly on the device; `FromArray` stays zero-copy on `"cpu"` and

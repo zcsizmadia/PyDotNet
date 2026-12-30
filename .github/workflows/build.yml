@@ -55,7 +55,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # polars-lts-cpu has x86_64 wheels only; fall back to polars on ARM64.
-          python -m pip install numpy pandas pyarrow torch matplotlib
+          python -m pip install numpy pandas pyarrow torch safetensors matplotlib
           pip install polars-lts-cpu || pip install polars
 
       # Exercises torch in plain Python, outside PyDotNet, on the main thread and on a second

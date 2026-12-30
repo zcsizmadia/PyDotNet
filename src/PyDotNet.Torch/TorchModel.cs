@@ -145,6 +145,39 @@ public sealed class TorchModel : IDisposable
         using var _ = apply.Call([state], new Dictionary<string, object?> { ["strict"] = strict });
     }
 
+    /// <summary>
+    /// Loads weights from a <c>.safetensors</c> file into the module
+    /// (<c>safetensors.torch.load_model</c>), which also restores weights that
+    /// <c>save_model</c> stored once because they were tied. Needs the <c>safetensors</c>
+    /// package. The format holds no code, so an untrusted file can't run anything.
+    /// </summary>
+    /// <param name="path">The <c>.safetensors</c> file.</param>
+    /// <param name="strict">
+    /// Whether every key must match the module's parameters exactly. When
+    /// <see langword="false"/>, mismatched keys are ignored.
+    /// </param>
+    /// <exception cref="PyModuleNotFoundError">The <c>safetensors</c> package isn't installed.</exception>
+    /// <exception cref="PythonException">
+    /// <paramref name="strict"/> is <see langword="true"/> and keys are missing or unexpected,
+    /// or a shape doesn't match.
+    /// </exception>
+    public void LoadSafetensors(string path, bool strict = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var gil = new GilScope();
+        var handle = NativeMethods.PyImport_ImportModule("safetensors.torch");
+        if (handle == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        using var module = PyObject.FromNewReference(handle);
+        using var loadModel = module.GetAttr("load_model");
+        using var _ = loadModel.Call([_module, path], new Dictionary<string, object?> { ["strict"] = strict });
+    }
+
     /// <summary>Switches dropout and batch-norm layers to inference behaviour (<c>eval()</c>).</summary>
     /// <exception cref="PythonException">The module doesn't support it, as with a <c>torch.export</c> module.</exception>
     public TorchModel Eval()
