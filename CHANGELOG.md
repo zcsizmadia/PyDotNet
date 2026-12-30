@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **`ArrowExport`: nullable and temporal columns.** `FromColumns` accepts nullable value
+  arrays (`int?[]`, `double?[]`, `bool?[]`, …), whose nulls become Arrow nulls, and
+  `DateTime` (`timestamp[us]`, UTC when every value is `Utc`), `DateTimeOffset`, `DateOnly`
+  (`date32`), `TimeOnly` (`time64[us]`) and `TimeSpan` (`duration[us]`), nullable or not.
+  These are copied; plain numeric columns are still pinned. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+
 - **Torch: range indexing.** `PyTorchTensor` indexes with one `Range` per leading dimension,
   `t[1..3, .., ^2..]` (also `Slice(...)`), giving a view like Python's `t[1:3, :, -2:]`. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
@@ -206,6 +212,9 @@ previously published version, and the build fails on an unintended breaking API 
   ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
 
 ### Fixed
+
+- **`ArrowExport` sent a `null` string as `""`.** A `null` entry in a `string[]` column now
+  exports as an Arrow null. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 
 - **`PyTorchTensor.ToArray` threw on a strided view.** A transposed or sliced tensor failed
   with "requires a contiguous tensor"; `ToArray` now copies any view in row-major order, as
