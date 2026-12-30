@@ -99,5 +99,15 @@ public enum ColumnDType
     /// <see cref="RecordBatch.GetDurationColumn"/>.
     /// </summary>
     Duration,
+
+    /// <summary>
+    /// Dictionary-encoded (categorical): each row holds an integer code into a set of distinct
+    /// values, such as a Polars <c>Categorical</c> or <c>Enum</c> or a pandas <c>category</c>.
+    /// <see cref="ColumnInfo.ValueType"/> gives the values' type. String values read with
+    /// <see cref="RecordBatch.GetStringColumn"/>, the distinct values with
+    /// <see cref="RecordBatch.GetDictionaryValues"/>, and the codes with
+    /// <see cref="RecordBatch.GetColumn{T}"/>.
+    /// </summary>
+    Dictionary,
 }
 #pragma warning restore CA1720

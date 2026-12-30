@@ -193,12 +193,20 @@ public sealed unsafe class ArrowBatchReader : IEnumerable<RecordBatch>, IDisposa
                     ? Marshal.PtrToStringUTF8((nint)child->Format) ?? string.Empty
                     : string.Empty;
 
+                // A dictionary column's own format is its codes' integer type; the values'
+                // type is the dictionary schema's format.
+                var dictionary = child->Dictionary;
+                var valueFormat = dictionary is not null && dictionary->Format is not null
+                    ? Marshal.PtrToStringUTF8((nint)dictionary->Format)
+                    : null;
+
                 columns[i] = new ColumnInfo
                 {
                     Name = name,
-                    DType = ArrowFormatHelper.Parse(format),
+                    DType = dictionary is not null ? ColumnDType.Dictionary : ArrowFormatHelper.Parse(format),
                     Index = i,
                     Format = format,
+                    ValueFormat = valueFormat,
                 };
             }
         }

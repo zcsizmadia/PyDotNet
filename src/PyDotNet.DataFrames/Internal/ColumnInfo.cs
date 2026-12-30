@@ -1,3 +1,5 @@
+using PyDotNet.DataFrames.Internal;
+
 namespace PyDotNet.DataFrames;
 
 /// <summary>Schema descriptor for one column inside an Arrow batch.</summary>
@@ -20,6 +22,20 @@ public readonly struct ColumnInfo
     public string? TimeZone
         => DType == ColumnDType.Timestamp && Format is { Length: > 4 } format ? format[4..] : null;
 
-    /// <summary>The Arrow format string the producer declared, such as <c>"l"</c> or <c>"tsu:UTC"</c>.</summary>
+    /// <summary>
+    /// The type of a <see cref="ColumnDType.Dictionary"/> column's distinct values, such as
+    /// <see cref="ColumnDType.StringView"/> for a Polars categorical, or <see langword="null"/>
+    /// for every other column.
+    /// </summary>
+    public ColumnDType? ValueType
+        => DType == ColumnDType.Dictionary && ValueFormat is not null ? ArrowFormatHelper.Parse(ValueFormat) : null;
+
+    /// <summary>
+    /// The Arrow format string the producer declared, such as <c>"l"</c> or <c>"tsu:UTC"</c>;
+    /// for a dictionary column, the codes' integer type.
+    /// </summary>
     internal string Format { get; init; }
+
+    /// <summary>A dictionary column's value format, such as <c>"vu"</c>; otherwise null.</summary>
+    internal string? ValueFormat { get; init; }
 }

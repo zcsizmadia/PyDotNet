@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: categorical (dictionary-encoded) columns in Arrow batches.** They report
+  `ColumnDType.Dictionary`, with `ColumnInfo.ValueType` for the values' type, instead of their
+  codes' integer type. `GetStringColumn` and `GetNullableStringColumn` decode string
+  dictionaries, such as Polars `Categorical` and `Enum` columns; `GetDictionaryValues` returns
+  the distinct values; and `GetColumn<T>` still reads the codes. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+
 - **`ArrowExport`: nullable and temporal columns.** `FromColumns` accepts nullable value
   arrays (`int?[]`, `double?[]`, `bool?[]`, …), whose nulls become Arrow nulls, and
   `DateTime` (`timestamp[us]`, UTC when every value is `Utc`), `DateTimeOffset`, `DateOnly`
