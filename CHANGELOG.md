@@ -23,6 +23,11 @@ previously published version, and the build fails on an unintended breaking API 
   `DateTime` (`timestamp[us]`, UTC when every value is `Utc`), `DateTimeOffset`, `DateOnly`
   (`date32`), `TimeOnly` (`time64[us]`) and `TimeSpan` (`duration[us]`), nullable or not.
   These are copied; plain numeric columns are still pinned. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+- **DataFrames: dates, timestamps, times and durations in Arrow batches.** `ColumnDType` gains
+  `Date`, `Timestamp`, `Time` and `Duration`, which used to report `Unknown`, and
+  `ColumnInfo.TimeZone` gives a timestamp's zone. `RecordBatch.GetDateTimeColumn`,
+  `GetDateColumn`, `GetTimeColumn` and `GetDurationColumn` convert them to `DateTime`,
+  `DateOnly`, `TimeOnly` and `TimeSpan`, and `GetNullableColumn<T>` keeps their nulls. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 
 - **DataFrames: nulls and booleans in Arrow batches.** `RecordBatch` gains `GetNullCount`,
   `GetValidity`, `GetNullableColumn<T>` (`long?[]`, `double?[]`, and `bool?[]` for boolean

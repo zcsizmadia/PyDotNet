@@ -197,6 +197,14 @@ Disposed automatically when the enclosing `foreach` loop advances or completes.
 | `GetValidity(name)` | `bool[]`, `false` where an entry is null; for any column type. |
 | `GetNullableColumn<T>(name)` | Copies a fixed-width column as `T?[]`, such as `long?[]` or `double?[]`, with `null` for nulls. With `bool`, reads a boolean column as `bool?[]`. |
 | `GetBooleanColumn(name)` | Unpacks a bit-packed `Bool` column into `bool[]`; nulls read as `false`. |
+| `GetDateTimeColumn(name)` | A `Timestamp` column as `DateTime[]`: `Utc` when the column has a time zone, `Unspecified` (wall-clock) when not. |
+| `GetDateColumn(name)` | A `Date` column (date32 or date64) as `DateOnly[]`. |
+| `GetTimeColumn(name)` | A `Time` column (time of day) as `TimeOnly[]`. |
+| `GetDurationColumn(name)` | A `Duration` column as `TimeSpan[]`. |
+
+The four temporal readers return `default` for a null entry. `GetNullableColumn<T>` with
+`DateTime`, `DateOnly`, `TimeOnly` or `TimeSpan` keeps it null. Nanosecond values round down
+to .NET's 100 ns tick, and a timestamp outside `DateTime`'s years 1 to 9999 throws.
 
 `GetColumn<T>` is zero-copy and ignores nulls: their slots hold unspecified values. Use
 `GetValidity` beside it, or `GetNullableColumn<T>`, which copies, when a column can hold nulls.
@@ -215,9 +223,10 @@ foreach (var batch in reader)
 ```csharp
 public readonly struct ColumnInfo
 {
-    public string     Name  { get; }
-    public ColumnDType DType { get; }
-    public int        Index { get; }
+    public string     Name     { get; }
+    public ColumnDType DType    { get; }
+    public int        Index    { get; }
+    public string?    TimeZone { get; }   // a Timestamp column's zone, such as "UTC"; else null
 }
 ```
 
@@ -243,11 +252,15 @@ Arrow format codes mapped to .NET names:
 | `StringView` | `"vu"` | UTF-8 in the view layout, which Polars uses for strings |
 | `Binary` / `LargeBinary` | `"z"` / `"Z"` | bytes (no reader yet) |
 | `BinaryView` | `"vz"` | bytes in the view layout (no reader yet) |
+| `Date` | `"tdD"`, `"tdm"` | `DateOnly`, via `GetDateColumn` |
+| `Timestamp` | `"tss:"`…`"tsn:"`, plus an optional time zone | `DateTime`, via `GetDateTimeColumn` |
+| `Time` | `"tts"`, `"ttm"`, `"ttu"`, `"ttn"` | `TimeOnly`, via `GetTimeColumn` |
+| `Duration` | `"tDs"`…`"tDn"` | `TimeSpan`, via `GetDurationColumn` |
 | `Unknown` | anything else | — |
 
-`GetColumn<T>` reads the numeric types above, plus three that report `Unknown`: float16
-as `Half`, date32 and time32 as `int`, and date64, time64, timestamp and duration as `long`
-(their storage: days, or units since the epoch or midnight). It throws for `Bool`, which is
+`GetColumn<T>` reads the numeric types above, float16 (which reports `Unknown`) as `Half`, and
+the temporal types as their storage, without converting: date32 and time32 as `int`, and
+date64, time64, timestamp and duration as `long` (days, or units since the epoch or midnight). It throws for `Bool`, which is
 bit-packed, and for the string, binary and nested types, which have no span form.
 
 ## Transformations
