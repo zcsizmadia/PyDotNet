@@ -1,6 +1,7 @@
 using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Types;
+using PyDotNet.Matplotlib.Internal;
 
 namespace PyDotNet.Matplotlib;
 
@@ -17,15 +18,17 @@ public sealed class Figure : IDisposable
 {
     private readonly PyObject _fig;
     private readonly bool _ownsAxes;
+    private readonly PinnedBuffers _pins;
     private bool _disposed;
 
     /// <summary>The primary subplot axes created with this figure.</summary>
     public Axes Axes { get; }
 
-    internal Figure(PyObject fig, Axes axes, bool ownsAxes = true)
+    internal Figure(PyObject fig, Axes axes, PinnedBuffers pins, bool ownsAxes = true)
     {
         _fig = fig;
         Axes = axes;
+        _pins = pins;
         _ownsAxes = ownsAxes;
     }
 
@@ -399,6 +402,9 @@ public sealed class Figure : IDisposable
 
         ClosePyplotFigure();
         _fig.Dispose();
+
+        // Last: the figure, which might still view this memory, is gone.
+        _pins.Dispose();
     }
 
     // plt.subplots registers the figure with pyplot's figure manager, which holds it until
