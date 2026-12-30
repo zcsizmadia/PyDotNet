@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: generated `ToRecords<T>()` materializers.** Mark a type `[DataFrameRecord]`
+  and the source generator emits code that calls its constructor and setters directly, with
+  no reflection and no boxing. Columns match and convert by the same rules as before.
+  ([#246](https://github.com/zcsizmadia/PyDotNet/issues/246))
 - **Hosting: `PyBackgroundService`.** Runs an `async def` function for the life of the host;
   stopping the host cancels it and waits for its cleanup. Register it with
   `AddPyBackgroundService(module, function)`, or derive from it to pass arguments. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))

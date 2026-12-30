@@ -21,6 +21,8 @@
     <!-- Compiled against, so test sources can use the [PyExport] attributes. -->
     <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
     <ProjectReference Include="../../src/PyDotNet.Arrow/PyDotNet.Arrow.csproj" />
+    <!-- For the [DataFrameRecord] generator's tests. -->
+    <ProjectReference Include="../../src/PyDotNet.DataFrames/PyDotNet.DataFrames.csproj" />
   </ItemGroup>
 
 </Project>

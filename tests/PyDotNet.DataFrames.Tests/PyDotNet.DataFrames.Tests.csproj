@@ -20,6 +20,11 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/PyDotNet.DataFrames/PyDotNet.DataFrames.csproj" />
+    <!-- What a package reference to PyDotNet brings automatically: the source generator,
+         which emits the [DataFrameRecord] materializers. -->
+    <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>
