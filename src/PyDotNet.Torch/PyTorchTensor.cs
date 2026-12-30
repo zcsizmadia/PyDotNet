@@ -1017,8 +1017,6 @@ public sealed class PyTorchTensor : PyTensor
                 nameof(data));
         }
 
-        var ndim = shape.Length;
-
         // Everything that can fail runs before anything is allocated: the element type,
         // the torch import and the from_dlpack lookup. Once the capsule exists it owns the
         // pin and the native block, and its destructor (or torch's deleter, once torch has

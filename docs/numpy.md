@@ -92,6 +92,8 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `Full<T>(long[] shape, T fill)` | Array filled with a constant. |
 | `FromMemory<T>(Memory<T>, long[] shape)` | **Zero-copy** — DLPack export, no allocation. |
 | `FromMemory<T>(Memory<T>)` | Zero-copy 1-D shorthand. |
+
+Element types: the .NET primitive numbers and `bool`, plus `Half` (float16) and `System.Numerics.Complex` (complex128), in both directions.
 | `FromSpan<T>(ReadOnlySpan<T>, long[]?)` | Copies span then zero-copy wraps. |
 | `Add / Subtract / Multiply / Divide` | Element-wise ufuncs. |
 | `Abs / Sqrt / Square / Exp / Log` | Unary ufuncs. |
@@ -112,6 +114,7 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `Tile(a, reps)` | Repeat array along each axis (`numpy.tile`). |
 | `Random` | `NumpyRandom` sub-object. |
 | `Linalg` | `NumpyLinalg` sub-object (below). |
+| `Fft` | `NumpyFft` sub-object (below). |
 | `Save(path, a)` / `Load(path)` | One array to and from a `.npy` file. `Load` refuses pickled object arrays (`allow_pickle=False`). |
 | `Savez(path, arrays, compressed)` / `LoadNpz(path)` | Several named arrays to and from a `.npz` file. |
 
@@ -143,6 +146,7 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `MinAxis / MaxAxis(int axis, bool keepDims = false)` | Minimum / maximum along one axis. |
 | `ArgMinAxis / ArgMaxAxis(int axis, bool keepDims = false)` | Positions of the minimum / maximum within that axis, as int64. |
 | `Sum / Mean / Std / Var / Min / Max` | Scalar reducers. |
+| `Sum<T>()` | The sum as `T` (`a.sum().item()`), exact for an int64 array past 2^53, where `Sum()` rounds through `double`. |
 | `ArgMin() / ArgMax()` | Flat index of minimum / maximum element. |
 | `ArgSort()` | Indices that would sort the array (last axis). |
 | `Sorted()` | Returns a sorted copy (does not mutate). |
@@ -215,10 +219,29 @@ doesn't converge) is thrown as `NumpyLinAlgException`, with the Python exception
 | `Solve(a, b)` | `solve` | `x` with `a @ x = b`. |
 | `Det(a)` / `Norm(a)` | `det` / `norm` | `double`. |
 | `Eigh(a)` | `eigh` | `(Values, Vectors)` of a symmetric matrix, values ascending. |
-| `Eig(a)` | `eig` | `(Values, Vectors)`; complex for a general matrix, which can't be read into .NET yet. |
+| `Eig(a)` | `eig` | `(Values, Vectors)`; complex for a general matrix, read with `ToArray<Complex>()`. |
 | `Svd(a)` | `svd(full_matrices=False)` | `(U, S, Vh)`, `S` descending. |
 | `Qr(a)` | `qr` | `(Q, R)`. |
 | `Lstsq(a, b)` | `lstsq(rcond=None)` | `(Solution, Rank)`. |
+
+### `NumpyFft`
+
+Accessed via `NumpyModule.Fft`. Transforms return complex128 arrays; read them with `ToArray<Complex>()`.
+
+| Member | `numpy.fft` | Returns |
+|--------|-------------|---------|
+| `Fft(a, n?)` / `Ifft(a, n?)` | `fft` / `ifft` | The transform along the last axis; `n` cuts or zero-pads the input. |
+| `Rfft(a, n?)` | `rfft` | The non-negative frequencies of a real input, `n / 2 + 1` values. |
+| `Irfft(a, n?)` | `irfft` | Real output; pass the original length as `n`, or an odd length comes back one short. |
+| `FftFreq(n, sampleSpacing = 1)` / `RfftFreq(...)` | `fftfreq` / `rfftfreq` | The frequency of each output, in cycles per unit of `sampleSpacing`. |
+
+```csharp
+using var signal = np.FromMemory<double>(samples.AsMemory());
+using var spectrum = np.Fft.Rfft(signal);
+using var freqs = np.Fft.RfftFreq(samples.Length, sampleSpacing: 1.0 / sampleRate);
+Complex[] bins = spectrum.ToArray<Complex>();
+double[] hz = freqs.ToArray<double>();
+```
 
 ## Real-world examples
 

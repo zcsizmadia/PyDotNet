@@ -454,6 +454,22 @@ public sealed class NdArray : IDisposable
         return result.As<double>();
     }
 
+    /// <summary>
+    /// The sum of all elements as <typeparamref name="T"/>, such as <see langword="long"/> for an
+    /// int64 array (<c>a.sum().item()</c>), exact where <see cref="Sum()"/> rounds through
+    /// <see langword="double"/>: integer sums above 2^53 lose precision there.
+    /// </summary>
+    /// <typeparam name="T">A numeric type that holds the sum, such as <see langword="long"/>, <see langword="ulong"/> or <see langword="double"/>.</typeparam>
+    public T Sum<T>()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("sum");
+        using var scalar = fn.Call();
+        using var item = scalar.GetAttr("item");
+        using var value = item.Call();
+        return value.As<T>();
+    }
+
     /// <summary>Returns the arithmetic mean of all elements.</summary>
     public double Mean()
     {

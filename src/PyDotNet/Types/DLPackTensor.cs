@@ -555,6 +555,7 @@ public sealed unsafe class DLPackTensor : IDisposable
         if (typeof(T) == typeof(Half))   { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 16, Lanes = 1 }; }
         if (typeof(T) == typeof(float))  { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 32, Lanes = 1 }; }
         if (typeof(T) == typeof(double)) { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 64, Lanes = 1 }; }
+        if (typeof(T) == typeof(System.Numerics.Complex)) { return new DLDataType { Code = (byte)DLDataTypeCode.Complex, Bits = 128, Lanes = 1 }; }
 
         throw new NotSupportedException(
             $"Type '{typeof(T).Name}' is not supported for DLPack export.");
