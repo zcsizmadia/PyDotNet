@@ -127,7 +127,7 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `IsContiguous` | True for C-contiguous layout. |
 | `AsSpan<T>()` | **Zero-copy** read/write span (CPU, contiguous). |
 | `AsReadOnlySpan<T>()` | Zero-copy read-only span. |
-| `ToArray<T>()` | Copies to a new managed array. |
+| `ToArray<T>()` | Copies to a new managed array, in logical (C) order; a strided view such as a slice or transpose is copied contiguously first. |
 | `Reshape(params long[])` | Returns a view with new shape. |
 | `Transpose()` | Axes transposed (typically non-contiguous). |
 | `Flatten()` | 1-D C-contiguous copy. |
@@ -152,6 +152,9 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `&  \|  ~` (`BitwiseAnd`, `BitwiseOr`, `OnesComplement`) | Combine masks: logical on `bool`, bitwise on integers. |
 | `Any()` / `All()` / `CountNonzero()` | Whether any / every element is true, and how many are. |
 | `Select(mask)` | `a[mask]`: the selected elements as a new 1-D array. |
+| `Slice(params Range[])` | `a[1:3, :, -2:]` as `a.Slice(1..3, .., ^2..)`: a view sharing memory with `a`, one range per leading axis. Ranges follow .NET rules, so one outside its axis throws rather than being clamped. |
+| `Take(indices, axis?)` | `a.take(...)`: elements by position, repeats and negatives allowed, flat or along an axis. |
+| `GetItem<T>(params long[])` / `SetItem<T>(value, params long[])` | One element, one position per axis (`a[i, j]`); negatives count from the end. |
 | `SetWhere(mask, value)` | `a[mask] = value`, in place. |
 | `AsPyObject()` | Access the raw `PyObject` for advanced interop. |
 | `static FromPyObject(PyObject)` | Wraps an ndarray returned by raw Python calls, taking its own reference. |
@@ -292,4 +295,4 @@ For zero-copy arrays created with `FromMemory<T>`, the C# backing memory must re
 
 - Requires NumPy ≥ 1.22 (DLPack protocol support).
 - GPU arrays (CuPy, JAX) are supported for Python-level operations; `AsSpan<T>` requires CPU arrays.
-- `Transpose()` returns a non-contiguous view; call `Copy()` or `Flatten()` before `AsSpan<T>`.
+- `Transpose()` and `Slice(...)` return non-contiguous views. `AsSpan<T>` refuses them; call `Copy()` or `Flatten()` first. `ToArray<T>` copies them correctly as is.

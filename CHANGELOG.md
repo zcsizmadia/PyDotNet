@@ -24,6 +24,11 @@ previously published version, and the build fails on an unintended breaking API 
   `ForwardMany` or `ForwardDict` inside `torch.inference_mode()`. `TorchScope` holds
   `NoGrad`, `InferenceMode` or `Autocast` for a block, checked to end on its own thread, and
   `TorchDevice` reports CUDA/MPS availability and memory. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+- **NumPy: slicing and element access.** `NdArray.Slice(params Range[])` returns a view, like
+  `a[1:3, :, -2:]` written `a.Slice(1..3, .., ^2..)`; `Take(indices, axis?)`; and
+  `GetItem<T>`/`SetItem<T>` for single elements. `ToArray<T>` now reads strided views (slices,
+  transposes) in logical order instead of refusing them. ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
+
 - **DataFrames: Polars lazy queries.** `PolarsModule.ScanParquet`/`ScanCsv`/`ScanNdjson` and
   `DataFrame.Lazy()` return a `LazyFrame` with `Select`, `Filter` and `WithColumn` (SQL
   expressions), `GroupByAgg`, `Join`, `Sort`, `Limit` and `Explain`, run by `Collect` or

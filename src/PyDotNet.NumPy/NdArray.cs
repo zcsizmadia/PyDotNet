@@ -40,7 +40,8 @@ namespace PyDotNet.NumPy;
 /// zero-copy import from <c>Memory&lt;T&gt;</c>/<c>Span&lt;T&gt;</c>, structural ops
 /// (<c>stack</c>/<c>concatenate</c>/<c>expand_dims</c>/<c>broadcast_to</c>/<c>tile</c>/<c>pad</c>),
 /// and set-like ops (<c>unique</c>).
-/// Notable gaps include: <c>linalg.*</c>, <c>fft.*</c>, and advanced indexing.
+/// Indexing covers slicing by <see cref="Range"/>, <c>take</c>, boolean masks and single elements;
+/// notable gaps include <c>fft.*</c>, stepped slices and integer-array (fancy) indexing on several axes.
 /// </para>
 /// </remarks>
 public sealed class NdArray : IDisposable
@@ -201,7 +202,162 @@ public sealed class NdArray : IDisposable
         where T : unmanaged
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!IsContiguous)
+        {
+            // A strided view (a slice, a transpose): copy it into C order first, since the
+            // result is a copy anyway. AsSpan can't do this and refuses instead.
+            using var copyFn = _obj.GetAttr("copy");
+            using var contiguous = new NdArray(copyFn.Call([], new Dictionary<string, object?> { ["order"] = "C" }));
+            return contiguous.ToArray<T>();
+        }
+
         return EnsureDLPack().ToArray<T>();
+    }
+
+    // ── Indexing ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A view of the array cut by one <see cref="Range"/> per leading axis, like
+    /// <c>a[1:3, :, -2:]</c>: <c>a.Slice(1..3, .., ^2..)</c>. Axes not given are kept whole.
+    /// </summary>
+    /// <remarks>
+    /// The view shares memory with this array, so writes through either show in both; it is
+    /// usually not contiguous, so <see cref="AsSpan{T}"/> refuses it, while
+    /// <see cref="ToArray{T}"/> copies it. Ranges follow .NET rules: one outside an axis
+    /// throws instead of being clamped as NumPy would.
+    /// </remarks>
+    /// <exception cref="ArgumentException">More ranges than the array has axes.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A range falls outside its axis.</exception>
+    public NdArray Slice(params Range[] ranges)
+    {
+        ArgumentNullException.ThrowIfNull(ranges);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var shape = Shape;
+        if (ranges.Length > shape.Count)
+        {
+            throw new ArgumentException($"{ranges.Length} ranges given for an array with {shape.Count} axes.", nameof(ranges));
+        }
+
+        using var key = SliceKey(ranges, shape);
+        using var fn = _obj.GetAttr("__getitem__");
+        return new NdArray(fn.Call(key));
+    }
+
+    /// <summary>
+    /// The elements at <paramref name="indices"/> (<c>a.take(indices, axis=axis)</c>): along
+    /// <paramref name="axis"/>, or from the flattened array when it is <see langword="null"/>.
+    /// Indices may repeat and be negative; the result is a copy.
+    /// </summary>
+    public NdArray Take(long[] indices, int? axis = null)
+    {
+        ArgumentNullException.ThrowIfNull(indices);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _obj.GetAttr("take");
+        return new NdArray(fn.Call([indices], new Dictionary<string, object?> { ["axis"] = axis }));
+    }
+
+    /// <summary>
+    /// The single element at <paramref name="index"/>, one position per axis
+    /// (<c>a[i, j].item()</c>); negative positions count from the end.
+    /// </summary>
+    /// <exception cref="ArgumentException">The number of positions isn't the number of axes.</exception>
+    public T GetItem<T>(params long[] index)
+    {
+        using var key = ElementKey(index);
+        using var fn = _obj.GetAttr("__getitem__");
+        using var scalar = fn.Call(key);
+        using var itemFn = scalar.GetAttr("item");
+        using var value = itemFn.Call();
+        return value.As<T>();
+    }
+
+    /// <summary>
+    /// Sets the single element at <paramref name="index"/> (<c>a[i, j] = value</c>), converted
+    /// to the array's dtype.
+    /// </summary>
+    /// <exception cref="ArgumentException">The number of positions isn't the number of axes.</exception>
+    public void SetItem<T>(T value, params long[] index)
+    {
+        using var key = ElementKey(index);
+        using var fn = _obj.GetAttr("__setitem__");
+        using var _ = fn.Call(key, value);
+    }
+
+    private PyObject ElementKey(long[] index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var axes = Shape.Count;
+        if (index.Length != axes)
+        {
+            throw new ArgumentException($"{index.Length} positions given for an array with {axes} axes.", nameof(index));
+        }
+
+        using var gil = new GilScope();
+        var tuple = NewTuple(index.Length);
+        for (var i = 0; i < index.Length; i++)
+        {
+            SetTupleItem(tuple, i, NativeMethods.PyLong_FromLongLong(index[i]));
+        }
+
+        return PyObject.FromNewReference(tuple);
+    }
+
+    private static PyObject SliceKey(Range[] ranges, IReadOnlyList<long> shape)
+    {
+        using var gil = new GilScope();
+        var tuple = NewTuple(ranges.Length);
+        for (var i = 0; i < ranges.Length; i++)
+        {
+            if (shape[i] > int.MaxValue)
+            {
+                NativeMethods.Py_DecRef(tuple);
+                throw new ArgumentOutOfRangeException(nameof(ranges), $"Axis {i} is too long to slice with a Range.");
+            }
+
+            (int offset, int length) bounds;
+            try
+            {
+                bounds = ranges[i].GetOffsetAndLength((int)shape[i]);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                NativeMethods.Py_DecRef(tuple);
+                throw new ArgumentOutOfRangeException(nameof(ranges), ranges[i], $"Range {ranges[i]} is outside axis {i}, which has {shape[i]} elements.");
+            }
+
+            var start = NativeMethods.PyLong_FromLongLong(bounds.offset);
+            var stop = NativeMethods.PyLong_FromLongLong(bounds.offset + bounds.length);
+            var slice = NativeMethods.PySlice_New(start, stop, IntPtr.Zero);
+            NativeMethods.Py_DecRef(start);
+            NativeMethods.Py_DecRef(stop);
+            SetTupleItem(tuple, i, slice);
+        }
+
+        return PyObject.FromNewReference(tuple);
+    }
+
+    private static IntPtr NewTuple(int length)
+    {
+        var tuple = NativeMethods.PyTuple_New(length);
+        if (tuple == IntPtr.Zero)
+        {
+            PythonException.ThrowIfPythonErrorOccurred();
+        }
+
+        return tuple;
+    }
+
+    // PyTuple_SetItem steals the item's reference, also when it fails.
+    private static void SetTupleItem(IntPtr tuple, int position, IntPtr item)
+    {
+        if (item == IntPtr.Zero || NativeMethods.PyTuple_SetItem(tuple, position, item) != 0)
+        {
+            NativeMethods.Py_DecRef(tuple);
+            PythonException.ThrowIfPythonErrorOccurred();
+            throw new PyInteropException("Could not build an index tuple.");
+        }
     }
 
     // ── Array methods ─────────────────────────────────────────────────────
