@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: categorical (dictionary-encoded) columns in Arrow batches.** They report
+  `ColumnDType.Dictionary`, with `ColumnInfo.ValueType` for the values' type, instead of their
+  codes' integer type. `GetStringColumn` and `GetNullableStringColumn` decode string
+  dictionaries, such as Polars `Categorical` and `Enum` columns; `GetDictionaryValues` returns
+  the distinct values; and `GetColumn<T>` still reads the codes. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+
 - **DataFrames: dates, timestamps, times and durations in Arrow batches.** `ColumnDType` gains
   `Date`, `Timestamp`, `Time` and `Duration`, which used to report `Unknown`, and
   `ColumnInfo.TimeZone` gives a timestamp's zone. `RecordBatch.GetDateTimeColumn`,

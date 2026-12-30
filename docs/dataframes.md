@@ -199,9 +199,16 @@ Disposed automatically when the enclosing `foreach` loop advances or completes.
 | `GetDateColumn(name)` | A `Date` column (date32 or date64) as `DateOnly[]`. |
 | `GetTimeColumn(name)` | A `Time` column (time of day) as `TimeOnly[]`. |
 | `GetDurationColumn(name)` | A `Duration` column as `TimeSpan[]`. |
+| `GetDictionaryValues(name)` | The distinct values of a string `Dictionary` column (a categorical), in code order. |
 
 The four temporal readers return `default` for a null entry. `GetNullableColumn<T>` with
-`DateTime`, `DateOnly`, `TimeOnly` or `TimeSpan` keeps it null. Nanosecond values round down
+`DateTime`, `DateOnly`, `TimeOnly` or `TimeSpan` keeps it null.
+
+A categorical column (a Polars `Categorical` or `Enum`, a pandas `category`) arrives
+dictionary-encoded: each row holds an integer code into a set of distinct values.
+`GetStringColumn` and `GetNullableStringColumn` decode it to the row values,
+`GetDictionaryValues` returns the distinct values, and `GetColumn<T>` reads the codes
+themselves, zero-copy, as their integer type (`uint` for a Polars categorical). Nanosecond values round down
 to .NET's 100 ns tick, and a timestamp outside `DateTime`'s years 1 to 9999 throws.
 
 `GetColumn<T>` is zero-copy and ignores nulls: their slots hold unspecified values. Use
@@ -225,6 +232,7 @@ public readonly struct ColumnInfo
     public ColumnDType DType    { get; }
     public int        Index    { get; }
     public string?    TimeZone { get; }   // a Timestamp column's zone, such as "UTC"; else null
+    public ColumnDType? ValueType { get; } // a Dictionary column's value type; else null
 }
 ```
 
@@ -254,6 +262,7 @@ Arrow format codes mapped to .NET names:
 | `Timestamp` | `"tss:"`…`"tsn:"`, plus an optional time zone | `DateTime`, via `GetDateTimeColumn` |
 | `Time` | `"tts"`, `"ttm"`, `"ttu"`, `"ttn"` | `TimeOnly`, via `GetTimeColumn` |
 | `Duration` | `"tDs"`…`"tDn"` | `TimeSpan`, via `GetDurationColumn` |
+| `Dictionary` | an integer format, plus a dictionary schema | categorical; strings via `GetStringColumn`, codes via `GetColumn<T>` |
 | `Unknown` | anything else | — |
 
 `GetColumn<T>` reads the numeric types above, float16 (which reports `Unknown`) as `Half`, and

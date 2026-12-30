@@ -57,6 +57,7 @@ internal static class ArrowFormatHelper
         ColumnDType.UInt64  => typeof(ulong),
         ColumnDType.Float32 => typeof(float),
         ColumnDType.Float64 => typeof(double),
+        ColumnDType.Dictionary => SpanElementType(column with { DType = Parse(column.Format ?? string.Empty) }),
         ColumnDType.Unknown or ColumnDType.Date or ColumnDType.Time
             or ColumnDType.Timestamp or ColumnDType.Duration => TemporalOrHalf(column.Format ?? string.Empty),
         _                   => null,

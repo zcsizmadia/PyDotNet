@@ -355,22 +355,84 @@ public sealed unsafe class RecordBatch : IDisposable
         return _columns[FindColumnIndex(name)];
     }
 
+    // ── Dictionary (categorical) ──────────────────────────────────────────
+
+    /// <summary>
+    /// The distinct values of a <see cref="ColumnDType.Dictionary"/> column with string
+    /// values, such as a Polars <c>Categorical</c> or <c>Enum</c>, in code order: the code
+    /// <c>GetColumn&lt;T&gt;</c> reads for a row indexes this array.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown for a column that isn't dictionary-encoded, or whose values aren't strings.
+    /// </exception>
+    public string[] GetDictionaryValues(string name)
+    {
+        var child = Child(name, out var info);
+        return DecodeStrings(child->Dictionary, StringDictionaryValueType(name, info), string.Empty)!;
+    }
+
+    private static ColumnDType StringDictionaryValueType(string name, ColumnInfo info)
+    {
+        if (info.DType != ColumnDType.Dictionary)
+        {
+            throw new InvalidOperationException($"Column '{name}' has type {info.DType}, not Dictionary.");
+        }
+
+        return info.ValueType is { } valueType && IsString(valueType)
+            ? valueType
+            : throw new InvalidOperationException(
+                $"Column '{name}' is dictionary-encoded with {info.ValueType} values, not strings.");
+    }
+
+    private static bool IsString(ColumnDType dtype)
+        => dtype is ColumnDType.String or ColumnDType.LargeString or ColumnDType.StringView;
+
+    // A dictionary code: the column's own format names the integer type.
+    private static long ReadCode(ArrowArray* child, string format, long index) => format switch
+    {
+        "c" => ((sbyte*)child->Buffers[1])[index],
+        "C" => ((byte*)child->Buffers[1])[index],
+        "s" => ((short*)child->Buffers[1])[index],
+        "S" => ((ushort*)child->Buffers[1])[index],
+        "i" => ((int*)child->Buffers[1])[index],
+        "I" => ((uint*)child->Buffers[1])[index],
+        "l" => ((long*)child->Buffers[1])[index],
+        "L" => checked((long)((ulong*)child->Buffers[1])[index]),
+        _ => throw new InvalidOperationException($"Arrow format '{format}' is not a dictionary index type."),
+    };
+
     private string?[] ReadStrings(string name, string? nullValue)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(name);
+        var child = Child(name, out var info);
 
-        var colIdx = FindColumnIndex(name);
-        var info = _columns[colIdx];
+        if (info.DType == ColumnDType.Dictionary)
+        {
+            // Decode the distinct values once, then look each row's code up.
+            var values = DecodeStrings(child->Dictionary, StringDictionaryValueType(name, info), null);
+            var codes = Validity(child);
+            var rows = new string?[child->Length];
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var index = child->Offset + i;
+                rows[i] = IsNull(codes, index) ? nullValue : values[ReadCode(child, info.Format, index)] ?? nullValue;
+            }
 
-        if (info.DType is not (ColumnDType.String or ColumnDType.LargeString or ColumnDType.StringView))
+            return rows;
+        }
+
+        if (!IsString(info.DType))
         {
             throw new InvalidOperationException(
                 $"Column '{name}' has type {info.DType}; use GetColumn<T> for numeric types.");
         }
 
-        var batchPtr = BatchPtr();
-        var child = batchPtr->Children[colIdx];
+        return DecodeStrings(child, info.DType, nullValue);
+    }
+
+    // Decodes a string array of any of the three layouts, applying its offset and validity.
+    private static string?[] DecodeStrings(ArrowArray* child, ColumnDType dtype, string? nullValue)
+    {
         var rowCount = (int)child->Length;
 
         // String: Buffers[1] = int32 offsets, Buffers[2] = UTF-8 bytes. LargeString uses
@@ -379,7 +441,7 @@ public sealed unsafe class RecordBatch : IDisposable
         var result = new string?[rowCount];
         var validity = Validity(child);
 
-        if (info.DType is ColumnDType.StringView)
+        if (dtype is ColumnDType.StringView)
         {
             var views = (byte*)child->Buffers[1] + (child->Offset * ViewSize);
             for (int i = 0; i < rowCount; i++)
@@ -400,7 +462,7 @@ public sealed unsafe class RecordBatch : IDisposable
                 result[i] = System.Text.Encoding.UTF8.GetString(bytes, len);
             }
         }
-        else if (info.DType is ColumnDType.LargeString)
+        else if (dtype is ColumnDType.LargeString)
         {
             var offsets = (long*)child->Buffers[1] + child->Offset;
             var data = (byte*)child->Buffers[2];
