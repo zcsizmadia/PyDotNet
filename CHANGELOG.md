@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: `FromMemory` and `CopyTo`.** `PyTorchTensor.FromMemory<T>(interp, Memory<T>, shape)`
+  lays a tensor over any .NET memory without copying, and `CopyTo<T>(Span<T>)` copies a tensor
+  into memory you own, from a GPU tensor, a strided view or a grad-tracking tensor. `FromArray`
+  now goes through the same core DLPack export, replacing Torch's own copy of the capsule
+  code. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
+
 - **NumPy: FFT, complex and half-precision arrays, and an exact `Sum<T>`.** `NumpyModule.Fft`
   wraps `fft`/`ifft`/`rfft`/`irfft`/`fftfreq`/`rfftfreq`. `System.Numerics.Complex` (complex128)
   and `Half` (float16) now cross in both directions: `FromMemory`/`FromSpan` (zero-copy) and

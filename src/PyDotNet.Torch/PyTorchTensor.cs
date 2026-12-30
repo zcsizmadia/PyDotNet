@@ -994,7 +994,7 @@ public sealed class PyTorchTensor : PyTensor
     /// <param name="interp">The active Python interpreter.</param>
     /// <param name="data">The source data (must be contiguous, row-major).</param>
     /// <param name="shape">Tensor shape; product must equal <c>data.Length</c>.</param>
-    public static unsafe PyTorchTensor FromArray<T>(
+    public static PyTorchTensor FromArray<T>(
         PyInterpreter interp,
         T[] data,
         int[] shape)
@@ -1004,194 +1004,88 @@ public sealed class PyTorchTensor : PyTensor
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(shape);
 
+        return FromMemory(interp, data.AsMemory(), Array.ConvertAll(shape, d => (long)d));
+    }
+
+    /// <summary>
+    /// Creates a CPU tensor over <paramref name="data"/> without copying it, through DLPack
+    /// (<c>torch.from_dlpack</c>). The tensor reads and writes the .NET memory directly.
+    /// </summary>
+    /// <remarks>
+    /// The memory stays pinned until torch releases the last tensor or view over it, which can
+    /// be after this tensor is disposed. Until then the memory must stay valid and must not be
+    /// reused: in particular, a buffer from <see cref="System.Buffers.ArrayPool{T}"/> or a
+    /// <see cref="System.Buffers.MemoryPool{T}"/> must not go back to its pool while a tensor
+    /// aliases it. Call <c>Clone()</c> for a tensor with its own storage, or
+    /// <see cref="To(string)"/> to move it to a GPU (which copies).
+    /// </remarks>
+    /// <typeparam name="T">An unmanaged numeric element type, including <see cref="System.Half"/>.</typeparam>
+    /// <param name="interp">The active Python interpreter.</param>
+    /// <param name="data">The elements, in row-major (C) order.</param>
+    /// <param name="shape">The tensor shape; its product must equal <c>data.Length</c>. Empty for a 0-d tensor of one element.</param>
+    public static PyTorchTensor FromMemory<T>(PyInterpreter interp, Memory<T> data, params long[] shape)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentNullException.ThrowIfNull(shape);
+
         var expectedCount = 1L;
-        foreach (var s in shape)
+        foreach (var d in shape)
         {
-            expectedCount *= s;
+            ArgumentOutOfRangeException.ThrowIfNegative(d, nameof(shape));
+            expectedCount *= d;
         }
 
-        if (data.LongLength != expectedCount)
+        if (data.Length != expectedCount)
         {
             throw new ArgumentException(
                 $"Data length {data.Length} does not match shape product {expectedCount}.",
                 nameof(data));
         }
 
-        // Everything that can fail runs before anything is allocated: the element type,
-        // the torch import and the from_dlpack lookup. Once the capsule exists it owns the
-        // pin and the native block, and its destructor (or torch's deleter, once torch has
-        // consumed it) frees them, so no path below frees them by hand.
-        var dlDataType = GetDLDataType<T>();
-
         using var gil = new GilScope();
 
-        var torchMod = NativeMethods.PyImport_ImportModule("torch");
-        if (torchMod == IntPtr.Zero)
+        // DLPack export needs at least one dimension, so a 0-d tensor crosses as [1] and is
+        // viewed back as () below, still over the same memory.
+        using var capsule = DLPackTensor.Export(data, shape.Length == 0 ? [1L] : shape);
+        using var torch = interp.ImportModule("torch");
+        using var fromDlpack = torch.GetAttr("from_dlpack");
+        using var result = fromDlpack.Call(capsule);
+        var tensor = From(result);
+        if (shape.Length > 0)
         {
-            PythonException.ThrowIfPythonErrorOccurred();
-            throw new PyInteropException("torch module is not available.");
+            return tensor;
         }
 
-        IntPtr fromDlpack;
-        try
+        using (tensor)
         {
-            fromDlpack = NativeMethods.PyObject_GetAttrString(torchMod, "from_dlpack");
+            return tensor.CallTensorMethod("reshape", Array.Empty<long>());
         }
-        finally
-        {
-            NativeMethods.Py_DecRef(torchMod);
-        }
-
-        if (fromDlpack == IntPtr.Zero)
-        {
-            PythonException.ThrowIfPythonErrorOccurred();
-            throw new PyInteropException("torch.from_dlpack is not available.");
-        }
-
-        IntPtr torchHandle;
-        try
-        {
-            var capsule = NewCapsule(data, shape, dlDataType);
-
-            // PyTuple_SetItem steals the capsule reference, so the tuple owns it from here.
-            var argTuple = NativeMethods.PyTuple_New(1);
-            if (argTuple == IntPtr.Zero)
-            {
-                NativeMethods.Py_DecRef(capsule);
-                PythonException.ThrowIfPythonErrorOccurred();
-                throw new PyInteropException("Failed to create the from_dlpack argument tuple.");
-            }
-
-            _ = NativeMethods.PyTuple_SetItem(argTuple, 0, capsule);
-            try
-            {
-                torchHandle = NativeMethods.PyObject_CallObject(fromDlpack, argTuple);
-            }
-            finally
-            {
-                // If torch did not consume the capsule, this runs its destructor, which frees it.
-                NativeMethods.Py_DecRef(argTuple);
-            }
-        }
-        finally
-        {
-            NativeMethods.Py_DecRef(fromDlpack);
-        }
-
-        if (torchHandle == IntPtr.Zero)
-        {
-            PythonException.ThrowIfPythonErrorOccurred();
-            throw new PyInteropException("torch.from_dlpack failed.");
-        }
-
-        var device = DetectDevice(torchHandle);
-        var dataType = DetectDataType(torchHandle);
-        var detectedShape = DetectShape(torchHandle);
-        return new PyTorchTensor(torchHandle, device, dataType, detectedShape);
     }
 
-    // Pins data, builds the DLManagedTensor (with the shape in the same native block) and
-    // wraps it in a "dltensor" capsule. Caller holds the GIL. On success the capsule owns
-    // both allocations; on failure they are freed here before the exception leaves.
-    private static unsafe IntPtr NewCapsule<T>(T[] data, int[] shape, DLDataType dlDataType)
+    /// <summary>
+    /// Copies the elements into <paramref name="destination"/>, in row-major (C) order: a
+    /// GPU tensor is copied to the CPU first, and a strided view is made contiguous first.
+    /// </summary>
+    /// <typeparam name="T">The element type, which must match the tensor's dtype in size, such as <see langword="float"/> for float32.</typeparam>
+    /// <param name="destination">At least <see cref="PyTensor.ElementCount"/> elements long.</param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is too short.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> does not match the dtype's size.</exception>
+    public void CopyTo<T>(Span<T> destination)
         where T : unmanaged
     {
-        var ndim = shape.Length;
-        var dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
-        DLManagedTensor* managed = null;
-        try
+        if (destination.Length < ElementCount)
         {
-            var totalBytes = (nuint)(sizeof(DLManagedTensor) + ndim * sizeof(long));
-            managed = (DLManagedTensor*)NativeMemory.Alloc(totalBytes);
-            var shapePtr = (long*)((byte*)managed + sizeof(DLManagedTensor));
-
-            for (var i = 0; i < ndim; i++)
-            {
-                shapePtr[i] = shape[i];
-            }
-
-            managed->DlTensor.Data = (void*)dataHandle.AddrOfPinnedObject();
-            managed->DlTensor.Device = new DLDevice { DeviceType = DLDeviceType.Cpu, DeviceId = 0 };
-            managed->DlTensor.NDim = ndim;
-            managed->DlTensor.DType = dlDataType;
-            managed->DlTensor.Shape = shapePtr;
-            managed->DlTensor.Strides = null; // compact C-order
-            managed->DlTensor.ByteOffset = 0;
-            managed->ManagerCtx = (void*)GCHandle.ToIntPtr(dataHandle);
-            managed->Deleter = &ReleaseDLPackTensor;
-
-            var capsuleNamePtr = _capsuleNamePin.AddrOfPinnedObject();
-            var capsuleDestructorPtr = (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, void>)&DLPackCapsuleDestructor;
-            var capsule = NativeMethods.PyCapsule_NewRaw((IntPtr)managed, capsuleNamePtr, capsuleDestructorPtr);
-            if (capsule == IntPtr.Zero)
-            {
-                PythonException.ThrowIfPythonErrorOccurred();
-                throw new PyInteropException("Failed to create DLPack capsule.");
-            }
-
-            return capsule;
-        }
-        catch
-        {
-            // No capsule exists, so nothing else will free these.
-            if (managed != null)
-            {
-                NativeMemory.Free(managed);
-            }
-
-            dataHandle.Free();
-            throw;
-        }
-    }
-
-    // ── DLPack capsule infrastructure ────────────────────────────────────
-
-    // "dltensor\0" — pinned static name; PyCapsule_New stores the pointer directly.
-    private static readonly byte[] _capsuleNameBytes = "dltensor\0"u8.ToArray();
-    private static readonly GCHandle _capsuleNamePin = GCHandle.Alloc(_capsuleNameBytes, GCHandleType.Pinned);
-
-    // Called by Python when the capsule is destroyed WITHOUT being consumed by from_dlpack.
-    // If the name is still "dltensor", we must free the DLManagedTensor ourselves.
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void DLPackCapsuleDestructor(IntPtr capsuleObj)
-    {
-        // Only clean up if the capsule was never consumed (still named "dltensor").
-        // After from_dlpack renames it to "used_dltensor", GetPointerRaw returns null.
-        var namePtr = _capsuleNamePin.AddrOfPinnedObject();
-        if (NativeMethods.PyCapsule_IsValidRaw(capsuleObj, namePtr) == 1)
-        {
-            var ptr = NativeMethods.PyCapsule_GetPointerRaw(capsuleObj, namePtr);
-            if (ptr != IntPtr.Zero)
-            {
-                FreeDLPackManaged((DLManagedTensor*)ptr);
-            }
-        }
-    }
-
-    // Shared cleanup for a DLManagedTensor that was allocated by FromArray.
-    // Called either from ReleaseDLPackTensor (via PyTorch deleter) or
-    // DLPackCapsuleDestructor (when capsule is never consumed).
-    private static unsafe void FreeDLPackManaged(DLManagedTensor* managed)
-    {
-        var handlePtr = (IntPtr)managed->ManagerCtx;
-        if (handlePtr != IntPtr.Zero)
-        {
-            var gcHandle = GCHandle.FromIntPtr(handlePtr);
-            if (gcHandle.IsAllocated)
-            {
-                gcHandle.Free();
-            }
+            throw new ArgumentException(
+                $"The destination holds {destination.Length} elements; the tensor has {ElementCount}.",
+                nameof(destination));
         }
 
-        NativeMemory.Free(managed);
-    }
-
-    // ── DLPack deleter ────────────────────────────────────────────────────
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReleaseDLPackTensor(DLManagedTensor* managed)
-    {
-        FreeDLPackManaged(managed);
+        using var detached = CallTensorMethod("detach");
+        using var cpu = detached.CallTensorMethod("cpu");
+        using var contiguous = cpu.CallTensorMethod("contiguous");
+        using var dlpack = DLPackTensor.From(contiguous);
+        dlpack.AsSpan<T>().CopyTo(destination);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
@@ -1427,64 +1321,4 @@ public sealed class PyTorchTensor : PyTensor
             _ => throw new NotSupportedException($"TensorDataType.{dtype} has no torch dtype equivalent."),
         };
 
-    private static DLDataType GetDLDataType<T>()
-        where T : unmanaged
-    {
-        if (typeof(T) == typeof(Half))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 16, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(float))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 32, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(double))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 64, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(int))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.SInt, Bits = 32, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(long))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.SInt, Bits = 64, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(short))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.SInt, Bits = 16, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(sbyte))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.SInt, Bits = 8, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(byte))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned, Bits = 8, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(ushort))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned, Bits = 16, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(uint))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned, Bits = 32, Lanes = 1 };
-        }
-
-        if (typeof(T) == typeof(ulong))
-        {
-            return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned, Bits = 64, Lanes = 1 };
-        }
-
-        throw new NotSupportedException($"Type {typeof(T).Name} is not supported for DLPack export.");
-    }
 }
