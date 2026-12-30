@@ -190,6 +190,23 @@ Disposed automatically when the enclosing `foreach` loop advances or completes.
 | `Schema` | `IReadOnlyList<ColumnInfo>` describing each column. |
 | `GetColumn<T>(name)` | Zero-copy `ReadOnlySpan<T>` over the raw data buffer. `T` must match the column's type (see the table below), or it throws. |
 | `GetStringColumn(name)` | Copies a `String`, `LargeString` or `StringView` column into `string[]`. Nulls come back as `""`. |
+| `GetNullableStringColumn(name)` | The same as `string?[]`, keeping nulls apart from empty strings. |
+| `GetNullCount(name)` | The number of nulls in a column. |
+| `GetValidity(name)` | `bool[]`, `false` where an entry is null; for any column type. |
+| `GetNullableColumn<T>(name)` | Copies a fixed-width column as `T?[]`, such as `long?[]` or `double?[]`, with `null` for nulls. With `bool`, reads a boolean column as `bool?[]`. |
+| `GetBooleanColumn(name)` | Unpacks a bit-packed `Bool` column into `bool[]`; nulls read as `false`. |
+
+`GetColumn<T>` is zero-copy and ignores nulls: their slots hold unspecified values. Use
+`GetValidity` beside it, or `GetNullableColumn<T>`, which copies, when a column can hold nulls.
+
+```csharp
+foreach (var batch in reader)
+{
+    long?[] quantities = batch.GetNullableColumn<long>("quantity");
+    bool?[] shipped = batch.GetNullableColumn<bool>("shipped");
+    string?[] notes = batch.GetNullableStringColumn("notes");
+}
+```
 
 ### `ColumnInfo`
 

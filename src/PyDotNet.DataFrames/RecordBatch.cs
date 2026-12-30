@@ -126,11 +126,132 @@ public sealed unsafe class RecordBatch : IDisposable
     /// Copies string (UTF-8 variable-length) column data into a managed array.
     /// Requires the column to have type <see cref="ColumnDType.String"/>,
     /// <see cref="ColumnDType.LargeString"/> or <see cref="ColumnDType.StringView"/>.
-    /// A null entry is returned as an empty string.
+    /// A null entry is returned as an empty string; <see cref="GetNullableStringColumn"/>
+    /// keeps it null.
     /// </summary>
     /// <param name="name">Column name (case-sensitive).</param>
     /// <exception cref="InvalidOperationException">Thrown for non-string columns.</exception>
-    public string[] GetStringColumn(string name)
+    public string[] GetStringColumn(string name) => ReadStrings(name, string.Empty)!;
+
+    /// <summary>
+    /// Copies a string column like <see cref="GetStringColumn"/>, with <see langword="null"/>
+    /// for each null entry, so a null and an empty string stay apart.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for non-string columns.</exception>
+    public string?[] GetNullableStringColumn(string name) => ReadStrings(name, null);
+
+    // ── Nulls and booleans ────────────────────────────────────────────────
+
+    /// <summary>The number of null entries in a column.</summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="KeyNotFoundException">Thrown when <paramref name="name"/> is not a column.</exception>
+    public long GetNullCount(string name)
+    {
+        var child = Child(name, out _);
+        if (child->NullCount >= 0)
+        {
+            return child->NullCount;
+        }
+
+        // -1: the producer didn't compute it, so count the validity bitmap.
+        var validity = Validity(child);
+        var nulls = 0L;
+        for (long i = 0; i < child->Length; i++)
+        {
+            if (IsNull(validity, child->Offset + i))
+            {
+                nulls++;
+            }
+        }
+
+        return nulls;
+    }
+
+    /// <summary>
+    /// Which entries of a column hold a value: <see langword="false"/> where the entry is null.
+    /// Applies to every column type.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="KeyNotFoundException">Thrown when <paramref name="name"/> is not a column.</exception>
+    public bool[] GetValidity(string name)
+    {
+        var child = Child(name, out _);
+        var validity = Validity(child);
+        var result = new bool[child->Length];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = !IsNull(validity, child->Offset + i);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Copies a boolean column (<see cref="ColumnDType.Bool"/>), unpacking its bits. A null
+    /// entry reads as <see langword="false"/>; <see cref="GetNullableColumn{T}"/> with
+    /// <see langword="bool"/> keeps it null.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for a column that isn't boolean.</exception>
+    public bool[] GetBooleanColumn(string name)
+    {
+        var child = BooleanChild(name);
+        var validity = Validity(child);
+        var bits = (byte*)child->Buffers[1];
+        var result = new bool[child->Length];
+        for (var i = 0; i < result.Length; i++)
+        {
+            var index = child->Offset + i;
+            result[i] = !IsNull(validity, index) && IsSet(bits, index);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Copies a fixed-width or boolean column into a managed array, with
+    /// <see langword="null"/> for each null entry, such as <c>long?[]</c> or <c>double?[]</c>.
+    /// </summary>
+    /// <typeparam name="T">
+    /// The element type, as for <see cref="GetColumn{T}"/>, or <see langword="bool"/> for a
+    /// boolean column.
+    /// </typeparam>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <typeparamref name="T"/> doesn't match the column's type.
+    /// </exception>
+    public T?[] GetNullableColumn<T>(string name)
+        where T : unmanaged
+    {
+        if (typeof(T) == typeof(bool))
+        {
+            var child = BooleanChild(name);
+            var validity = Validity(child);
+            var bits = (byte*)child->Buffers[1];
+            var flags = new bool?[child->Length];
+            for (var i = 0; i < flags.Length; i++)
+            {
+                var index = child->Offset + i;
+                flags[i] = IsNull(validity, index) ? null : IsSet(bits, index);
+            }
+
+            return (T?[])(object)flags;
+        }
+
+        var values = GetColumn<T>(name);
+        var column = Child(name, out _);
+        var nulls = Validity(column);
+        var result = new T?[values.Length];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = IsNull(nulls, column->Offset + i) ? null : values[i];
+        }
+
+        return result;
+    }
+
+    private string?[] ReadStrings(string name, string? nullValue)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(name);
@@ -151,8 +272,8 @@ public sealed unsafe class RecordBatch : IDisposable
         // String: Buffers[1] = int32 offsets, Buffers[2] = UTF-8 bytes. LargeString uses
         // int64 offsets. StringView: Buffers[1] = 16-byte views, Buffers[2..] = data.
         // Buffers[0] is the validity bitmap in all three, and may be null when nothing is.
-        var result = new string[rowCount];
-        var validity = (byte*)child->Buffers[0];
+        var result = new string?[rowCount];
+        var validity = Validity(child);
 
         if (info.DType is ColumnDType.StringView)
         {
@@ -161,7 +282,7 @@ public sealed unsafe class RecordBatch : IDisposable
             {
                 if (IsNull(validity, child->Offset + i))
                 {
-                    result[i] = string.Empty;
+                    result[i] = nullValue;
                     continue;
                 }
 
@@ -183,7 +304,7 @@ public sealed unsafe class RecordBatch : IDisposable
             {
                 if (IsNull(validity, child->Offset + i))
                 {
-                    result[i] = string.Empty;
+                    result[i] = nullValue;
                     continue;
                 }
 
@@ -200,7 +321,7 @@ public sealed unsafe class RecordBatch : IDisposable
             {
                 if (IsNull(validity, child->Offset + i))
                 {
-                    result[i] = string.Empty;
+                    result[i] = nullValue;
                     continue;
                 }
 
@@ -245,7 +366,35 @@ public sealed unsafe class RecordBatch : IDisposable
     private const int ViewInlineSize = 12;
 
     private static bool IsNull(byte* validity, long index)
-        => validity != null && (validity[index >> 3] & (1 << (int)(index & 7))) == 0;
+        => validity != null && !IsSet(validity, index);
+
+    private static bool IsSet(byte* bits, long index)
+        => (bits[index >> 3] & (1 << (int)(index & 7))) != 0;
+
+    // The validity bitmap, or null when no entry is null: a producer may omit it then.
+    private static byte* Validity(ArrowArray* child)
+        => child->NullCount == 0 || child->Buffers == null ? null : (byte*)child->Buffers[0];
+
+    private ArrowArray* Child(string name, out ColumnInfo info)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(name);
+        var index = FindColumnIndex(name);
+        info = _columns[index];
+        return BatchPtr()->Children[index];
+    }
+
+    private ArrowArray* BooleanChild(string name)
+    {
+        var child = Child(name, out var info);
+        if (info.DType != ColumnDType.Bool)
+        {
+            throw new InvalidOperationException(
+                $"Column '{name}' has type {info.DType}; GetBooleanColumn reads Bool columns.");
+        }
+
+        return child;
+    }
 
     private ArrowArray* BatchPtr()
         => (ArrowArray*)_arrayHandle.AddrOfPinnedObject();

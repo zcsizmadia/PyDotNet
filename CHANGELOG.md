@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: nulls and booleans in Arrow batches.** `RecordBatch` gains `GetNullCount`,
+  `GetValidity`, `GetNullableColumn<T>` (`long?[]`, `double?[]`, and `bool?[]` for boolean
+  columns), `GetBooleanColumn`, which unpacks the bit-packed layout, and
+  `GetNullableStringColumn`, which keeps nulls apart from empty strings. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+
 - **DataFrames: CSV options, NDJSON and Arrow IPC.** `ReadCsv(path, CsvReadOptions)` on both
   modules takes a separator, header flag, column subset, row limit and column types, with the
   same meaning on pandas and Polars. `ReadNdjson`/`ReadIpc` on both modules and
