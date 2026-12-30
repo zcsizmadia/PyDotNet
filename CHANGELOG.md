@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **NumPy: slicing and element access.** `NdArray.Slice(params Range[])` returns a view, like
+  `a[1:3, :, -2:]` written `a.Slice(1..3, .., ^2..)`; `Take(indices, axis?)`; and
+  `GetItem<T>`/`SetItem<T>` for single elements. `ToArray<T>` now reads strided views (slices,
+  transposes) in logical order instead of refusing them. ([#207](https://github.com/zcsizmadia/PyDotNet/issues/207))
+
 - **Matplotlib: more plot options.** `LineOptions` (markers, marker size, line width,
   alpha), `BarOptions` (`Bottom` for stacked bars, `Width`) and `ErrorBarOptions` (`XErr`,
   `CapSize`) overloads of `Plot`, `Bar` and `ErrorBar`; `Axes.Stackplot` and `Violinplot`;
