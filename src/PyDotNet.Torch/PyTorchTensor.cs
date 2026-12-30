@@ -636,7 +636,7 @@ public sealed class PyTorchTensor : PyTensor
         return tensor;
     }
 
-    private static PyObject TorchDType(TensorDataType dtype)
+    internal static PyObject TorchDType(TensorDataType dtype)
     {
         var name = TensorDataTypeToTorchString(dtype);
         using var gil = new GilScope();

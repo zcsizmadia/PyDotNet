@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: model loading and inference.** `TorchModel` loads a `torch.export` program
+  (`LoadExported`), a TorchScript file where torch still supports it, or wraps a Python module
+  (`FromPyObject`, with `LoadStateDict` using `weights_only`), and runs it with `Forward`,
+  `ForwardMany` or `ForwardDict` inside `torch.inference_mode()`. `TorchScope` holds
+  `NoGrad`, `InferenceMode` or `Autocast` for a block, checked to end on its own thread, and
+  `TorchDevice` reports CUDA/MPS availability and memory. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
 - **Matplotlib: zero-copy inputs.** `Axes.Plot` and `Scatter` take `ReadOnlyMemory<double>`,
   and `Imshow` takes row-major `ReadOnlyMemory<double>` or any 2-D array `PyObject`. The
   memory is pinned and handed over as a NumPy view until the figure is disposed, instead of
