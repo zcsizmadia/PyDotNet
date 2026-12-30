@@ -16,6 +16,10 @@ internal static class ArrowFormatHelper
     /// </summary>
     internal static ColumnDType Parse(string format) => format switch
     {
+        "tdD" or "tdm" => ColumnDType.Date,
+        "tts" or "ttm" or "ttu" or "ttn" => ColumnDType.Time,
+        _ when format.StartsWith("ts", StringComparison.Ordinal) => ColumnDType.Timestamp,
+        _ when format.StartsWith("tD", StringComparison.Ordinal) => ColumnDType.Duration,
         "b"  => ColumnDType.Bool,
         "c"  => ColumnDType.Int8,
         "C"  => ColumnDType.UInt8,
@@ -53,9 +57,31 @@ internal static class ArrowFormatHelper
         ColumnDType.UInt64  => typeof(ulong),
         ColumnDType.Float32 => typeof(float),
         ColumnDType.Float64 => typeof(double),
-        ColumnDType.Unknown => TemporalOrHalf(column.Format ?? string.Empty),
+        ColumnDType.Unknown or ColumnDType.Date or ColumnDType.Time
+            or ColumnDType.Timestamp or ColumnDType.Duration => TemporalOrHalf(column.Format ?? string.Empty),
         _                   => null,
     };
+
+    /// <summary>
+    /// Converts a stored time, timestamp or duration value to .NET ticks (100 ns), from the
+    /// unit letter in its format: <c>s</c>, <c>m</c>, <c>u</c> or <c>n</c>. Nanoseconds round
+    /// down to the tick, also before 1970.
+    /// </summary>
+    internal static long ToTicks(long value, char unit) => unit switch
+    {
+        's' => checked(value * TimeSpan.TicksPerSecond),
+        'm' => checked(value * TimeSpan.TicksPerMillisecond),
+        'u' => checked(value * TimeSpan.TicksPerMicrosecond),
+        'n' => FloorDiv(value, 100),
+        _ => throw new InvalidOperationException($"Unknown Arrow time unit '{unit}'."),
+    };
+
+    /// <summary>Integer division rounding toward negative infinity, for values before 1970.</summary>
+    internal static long FloorDiv(long value, long divisor)
+    {
+        var (quotient, remainder) = Math.DivRem(value, divisor);
+        return remainder < 0 ? quotient - 1 : quotient;
+    }
 
     // date32, time32: int32. date64, time64, timestamp, duration: int64. float16: Half.
     private static Type? TemporalOrHalf(string format) => format switch
