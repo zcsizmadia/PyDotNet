@@ -133,8 +133,18 @@ internal static class NumpyDTypeHelper
             return "bool";
         }
 
+        if (typeof(T) == typeof(Half))
+        {
+            return "float16";
+        }
+
+        if (typeof(T) == typeof(System.Numerics.Complex))
+        {
+            return "complex128";
+        }
+
         throw new NotSupportedException(
             $"CLR type '{typeof(T).Name}' has no corresponding NumPy dtype. " +
-            "Supported: float, double, int, long, short, sbyte, byte, ushort, uint, ulong, bool.");
+            "Supported: float, double, int, long, short, sbyte, byte, ushort, uint, ulong, bool, Half, Complex.");
     }
 }

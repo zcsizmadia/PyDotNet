@@ -29,6 +29,7 @@ public sealed class NumpyModule : IDisposable
     private readonly PyModule _np;
     private readonly PyObject _randomObj;
     private readonly PyObject _linalgObj;
+    private readonly PyObject _fftObj;
     private bool _disposed;
 
     private NumpyModule(PyModule np)
@@ -38,6 +39,8 @@ public sealed class NumpyModule : IDisposable
         Random = new NumpyRandom(_randomObj);
         _linalgObj = np.GetAttr("linalg");
         Linalg = new NumpyLinalg(_linalgObj);
+        _fftObj = np.GetAttr("fft");
+        Fft = new NumpyFft(_fftObj);
     }
 
     /// <summary>
@@ -58,6 +61,9 @@ public sealed class NumpyModule : IDisposable
 
     /// <summary>Access to a subset of <c>numpy.linalg</c>.</summary>
     public NumpyLinalg Linalg { get; }
+
+    /// <summary>Access to a subset of <c>numpy.fft</c>.</summary>
+    public NumpyFft Fft { get; }
 
     // ── File I/O ──────────────────────────────────────────────────────────
 
@@ -245,9 +251,14 @@ public sealed class NumpyModule : IDisposable
 
         // The memoryview owns the pin, and NumPy keeps it alive through array.base, so the
         // memory stays pinned exactly as long as Python can reach it.
+        // Python has no buffer format for complex numbers, nor for float16 before 3.12, so
+        // those arrays cross as their bytes; frombuffer reads them by the dtype either way.
+        var buffer = typeof(T) == typeof(System.Numerics.Complex) || typeof(T) == typeof(Half)
+            ? PyDotNet.Exports.PyMemoryResult.Wrap(new ByteMemoryManager<T>(data).Memory)
+            : PyDotNet.Exports.PyMemoryResult.Wrap(data);
         using var flat = _np.Call(
             "frombuffer",
-            [PyDotNet.Exports.PyMemoryResult.Wrap(data)],
+            [buffer],
             new Dictionary<string, object?> { ["dtype"] = dtype });
         using var reshape = flat.GetAttr("reshape");
         return new NdArray(reshape.Call([shape]));
@@ -545,6 +556,7 @@ public sealed class NumpyModule : IDisposable
         }
 
         _disposed = true;
+        _fftObj.Dispose();
         _linalgObj.Dispose();
         _randomObj.Dispose();
         _np.Dispose();
