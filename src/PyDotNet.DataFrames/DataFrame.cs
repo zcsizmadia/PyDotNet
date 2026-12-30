@@ -744,6 +744,22 @@ public sealed class DataFrame : IDisposable
         return ApplyMask(mask.PyObj);
     }
 
+    /// <summary>
+    /// Starts a lazy query over this Polars frame (<c>lazy()</c>); see <see cref="LazyFrame"/>.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The frame is a pandas one.</exception>
+    public LazyFrame Lazy()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (IsPandas())
+        {
+            throw new NotSupportedException("Lazy queries are a Polars feature; this is a pandas frame.");
+        }
+
+        using var fn = _obj.GetAttr("lazy");
+        return new LazyFrame(fn.Call());
+    }
+
     // ── Grouping ──────────────────────────────────────────────────────────
 
     /// <summary>
@@ -979,7 +995,7 @@ public sealed class DataFrame : IDisposable
 
     // The two libraries name a full outer join differently, and polars deprecated the
     // pandas spelling — which is the whole reason DataFrameJoinType exists.
-    private static string JoinTypeName(DataFrameJoinType how, bool pandas) => how switch
+    internal static string JoinTypeName(DataFrameJoinType how, bool pandas) => how switch
     {
         DataFrameJoinType.Inner => "inner",
         DataFrameJoinType.Left => "left",
@@ -1096,7 +1112,7 @@ public sealed class DataFrame : IDisposable
 
     // The frame is a polars one, so polars is already imported; this returns the module
     // from sys.modules rather than executing anything.
-    private static PyObject ImportPolars()
+    internal static PyObject ImportPolars()
     {
         using var gil = new GilScope();
 
