@@ -115,12 +115,12 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         }
         catch (ChannelClosedException)
         {
-            request.Dispose();
+            request.Release();
             throw new ObjectDisposedException(nameof(TorchBatcher));
         }
         catch
         {
-            request.Dispose();
+            request.Release();
             throw;
         }
 
@@ -211,7 +211,7 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
     {
         if (request.Completion.Task.IsCompleted)
         {
-            request.Dispose();
+            request.Release();
             return;
         }
 
@@ -228,23 +228,24 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
 
     private void Run(List<Request> batch)
     {
+        // Each row is the caller's once handed over; until then, released below.
+        var rows = new PyTorchTensor?[batch.Count];
         try
         {
-            using var output = Forward(batch);
-            for (var i = 0; i < batch.Count; i++)
+            using (var output = Forward(batch))
             {
-                PyTorchTensor? row = output.Select(0, i);
-                try
+                for (var i = 0; i < rows.Length; i++)
                 {
-                    // Handed over unless the caller has given up.
-                    if (batch[i].Completion.TrySetResult(row))
-                    {
-                        row = null;
-                    }
+                    rows[i] = output.Select(0, i);
                 }
-                finally
+            }
+
+            for (var i = 0; i < rows.Length; i++)
+            {
+                // Not handed over if the caller has given up.
+                if (batch[i].Completion.TrySetResult(rows[i]!))
                 {
-                    row?.Dispose();
+                    rows[i] = null;
                 }
             }
         }
@@ -254,10 +255,8 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         }
         finally
         {
-            foreach (var request in batch)
-            {
-                request.Dispose();
-            }
+            Array.ForEach(rows, row => row?.Dispose());
+            batch.ForEach(request => request.Release());
         }
     }
 
@@ -267,10 +266,10 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         var output = _model.Forward(stacked);
         if (output.Rank == 0 || output.Shape[0] != batch.Count)
         {
-            var shape = string.Join(", ", output.Shape);
+            var shape = output.Shape;
             output.Dispose();
             throw new InvalidOperationException(
-                $"The model returned a tensor of shape [{shape}] for a batch of {batch.Count}: "
+                $"The model returned a tensor of shape [{string.Join(", ", shape)}] for a batch of {batch.Count}: "
                 + "its first dimension must be the batch.");
         }
 
@@ -291,7 +290,7 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         return true;
     }
 
-    private sealed class Request : IDisposable
+    private sealed class Request
     {
         private readonly CancellationTokenRegistration _registration;
 
@@ -308,6 +307,7 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         internal TaskCompletionSource<PyTorchTensor> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Dispose() => _registration.Dispose();
+        /// <summary>Stops listening for the caller's cancellation.</summary>
+        internal void Release() => _registration.Dispose();
     }
 }
