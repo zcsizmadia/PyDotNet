@@ -24,6 +24,7 @@ public sealed class CancellationTests
                 try:
                     await asyncio.sleep(60)
                 finally:
+                    await asyncio.sleep(0.1)   # cleanup that itself awaits
                     _pydotnet_cancel_finally = True
             """);
 
@@ -46,26 +47,55 @@ public sealed class CancellationTests
         cts.Cancel();
         await Assert.That(async () => await operation).Throws<OperationCanceledException>();
 
-        // The .NET task can complete before Python has finished unwinding the coroutine:
-        // cancellation is delivered to the asyncio task, and its finally block runs on the
-        // event loop afterwards. Reading the flag once assumes those happen in lock step,
-        // which held on x64 and failed on arm64 — the same shape as the poll above, which
-        // already waits for the coroutine to start rather than assuming it has.
-        var finalized = false;
-        for (var i = 0; i < 100 && !finalized; i++)
-        {
-            using var value = interp.Evaluate("_pydotnet_cancel_finally");
-            finalized = value.As<bool>();
-
-            if (!finalized)
-            {
-                await Task.Delay(10);
-            }
-        }
+        // The task completes only once the coroutine has finished unwinding, so the finally
+        // block, including the await inside it, has run by now. No polling.
+        using var value = interp.Evaluate("_pydotnet_cancel_finally");
+        var finalized = value.As<bool>();
 
         await Assert.That(finalized)
             .IsTrue()
             .Because("the finally block should run when the coroutine is cancelled");
+    }
+
+    [Test]
+    public async Task CallAsync_ACoroutineThatHandlesTheCancellation_ReturnsItsResult()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+            _pydotnet_handles_started = False
+            async def _pydotnet_handles_cancel():
+                global _pydotnet_handles_started
+                _pydotnet_handles_started = True
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    return 7
+            """);
+
+        using var module = interp.ImportModule("__main__");
+        using var function = module.GetFunction("_pydotnet_handles_cancel");
+        using var cts = new CancellationTokenSource();
+        var operation = function.CallAsync<int>([], cts.Token);
+
+        for (var i = 0; i < 100; i++)
+        {
+            using var started = interp.Evaluate("_pydotnet_handles_started");
+            if (started.As<bool>())
+            {
+                break;
+            }
+
+            await Task.Delay(10);
+        }
+
+        cts.Cancel();
+
+        // Python decides: a coroutine that catches CancelledError and returns has completed,
+        // and the .NET task reports its result rather than a cancellation it didn't honour.
+        await Assert.That(await operation).IsEqualTo(7);
     }
 
     [Test]

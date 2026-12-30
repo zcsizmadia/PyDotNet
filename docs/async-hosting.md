@@ -28,10 +28,12 @@ memory-heavy workloads and a higher value for predominantly I/O-bound Python cod
 
 ## Cancellation
 
-Cancellation tokens are propagated to the future returned by
-`asyncio.run_coroutine_threadsafe`. Cancellation therefore reaches the Python task and
-runs its `finally` blocks and asynchronous context-manager cleanup before the .NET task
-completes with `OperationCanceledException`.
+Each call runs as an asyncio task on the host's loop, and cancelling the token cancels that
+task: `CancelledError` is raised at the coroutine's current `await`. The .NET task completes
+only when the coroutine has finished, so its `except CancelledError` handlers, `finally`
+blocks and asynchronous context-manager cleanup have all run, including any awaits in them.
+It then completes with `OperationCanceledException`. A coroutine that catches the
+cancellation and returns a value has finished normally, and the .NET task gets that value.
 
 ```csharp
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -51,8 +53,11 @@ object references are swept.
 
 Applications should stop accepting requests and cancel application-level tokens before
 calling `Shutdown` when they require a bounded shutdown deadline. PyDotNet deliberately
-drains already-admitted operations until `AsyncShutdownTimeout`; it then cancels remaining
-Python futures and waits for their cancellation cleanup.
+drains already-admitted operations until `AsyncShutdownTimeout`; it then cancels the remaining
+coroutines and gives them five seconds to finish their cancellation cleanup. Their .NET tasks
+complete with `OperationCanceledException`. A coroutine still running after that, typically one
+that catches `CancelledError` and carries on, is abandoned: its task is cancelled, and the
+loop is closed under it.
 
 In an application with a `Microsoft.Extensions.Hosting` host, `services.AddPyDotNet()` runs
 this drain from an `IHostedService`, so shutdown ordering belongs to the host and there is

@@ -16,6 +16,32 @@ internal sealed class AsyncioHost : IDisposable
         import queue as _pydotnet_queue
         import threading as _pydotnet_threading
 
+        class _PyDotNetOperation:
+            # One coroutine running as an asyncio task on the host's loop. Unlike the
+            # concurrent.futures.Future from run_coroutine_threadsafe, which reports itself
+            # cancelled the moment cancel() is called, this completes only when the task has
+            # finished: after the coroutine's except CancelledError and finally blocks.
+            __slots__ = ("loop", "task", "error")
+
+            def __init__(self, loop):
+                self.loop = loop
+                self.task = None
+                self.error = None
+
+            def cancel(self):
+                # Queued behind the start callback, which submit queued first, so the task
+                # exists by the time this runs.
+                self.loop.call_soon_threadsafe(self._cancel_on_loop)
+
+            def _cancel_on_loop(self):
+                if self.task is not None:
+                    self.task.cancel()
+
+            def result(self):
+                if self.error is not None:
+                    raise self.error
+                return self.task.result()
+
         class _PyDotNetAsyncHost:
             def __init__(self):
                 self.loop = _pydotnet_asyncio.SelectorEventLoop()
@@ -32,10 +58,24 @@ internal sealed class AsyncioHost : IDisposable
                 self.loop.run_forever()
 
             def submit(self, operation_id, coroutine):
-                future = _pydotnet_asyncio.run_coroutine_threadsafe(coroutine, self.loop)
-                future.add_done_callback(
-                    lambda completed, oid=operation_id: self.completed.put((oid, completed)))
-                return future
+                # Checked here, on the caller's thread, so a bad argument raises to .NET
+                # rather than being lost on the loop thread.
+                if not _pydotnet_asyncio.iscoroutine(coroutine):
+                    raise TypeError("A coroutine object is required")
+                operation = _PyDotNetOperation(self.loop)
+
+                def start():
+                    try:
+                        operation.task = self.loop.create_task(coroutine)
+                    except BaseException as error:
+                        operation.error = error
+                        self.completed.put((operation_id, operation))
+                        return
+                    operation.task.add_done_callback(
+                        lambda _, oid=operation_id: self.completed.put((oid, operation)))
+
+                self.loop.call_soon_threadsafe(start)
+                return operation
 
             def take_completed(self):
                 return self.completed.get()
@@ -51,6 +91,9 @@ internal sealed class AsyncioHost : IDisposable
 
         _pydotnet_async_host = _PyDotNetAsyncHost()
         """;
+
+    // How long Stop waits, after cancelling, for coroutines to finish handling the cancellation.
+    private static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _admission;
     private readonly int _maximumConcurrency;
@@ -212,7 +255,8 @@ internal sealed class AsyncioHost : IDisposable
         {
             operation.SetResult();
         }
-        else if (operation.Token.IsCancellationRequested &&
+        // Cancelled by the caller's token, or by Stop once the drain timed out.
+        else if ((operation.Token.IsCancellationRequested || Volatile.Read(ref _stopping) != 0) &&
                  (error is OperationCanceledException ||
                   error is PythonException { PythonExceptionType: "CancelledError" }))
         {
@@ -235,18 +279,46 @@ internal sealed class AsyncioHost : IDisposable
             return;
         }
 
+        // Drain until the timeout, then cancel what is left and give it CancellationGrace to
+        // run its cancellation handlers. A coroutine that swallows CancelledError and keeps
+        // going would otherwise hold shutdown forever, so whatever is still running after the
+        // grace period is abandoned: its task completes cancelled, and the loop is closed
+        // under it.
         var deadline = DateTime.UtcNow + timeout;
+        DateTime? graceDeadline = null;
         for (var i = 0; i < _maximumConcurrency; i++)
         {
             var remaining = deadline - DateTime.UtcNow;
-            if (remaining <= TimeSpan.Zero || !_admission.Wait(remaining))
+            if (remaining > TimeSpan.Zero && _admission.Wait(remaining))
             {
+                continue;
+            }
+
+            if (graceDeadline is null)
+            {
+                graceDeadline = DateTime.UtcNow + CancellationGrace;
                 foreach (var operation in _operations.Values)
                 {
                     operation.Cancel();
                 }
-                _admission.Wait();
             }
+
+            var grace = graceDeadline.Value - DateTime.UtcNow;
+            if (grace > TimeSpan.Zero && _admission.Wait(grace))
+            {
+                continue;
+            }
+
+            using (new GilScope())
+            {
+                foreach (var (id, operation) in _operations)
+                {
+                    Finish(id, operation, new OperationCanceledException(
+                        "The coroutine was still running when the asyncio host stopped."));
+                }
+            }
+
+            _admission.Wait();
         }
 
         using (new GilScope())

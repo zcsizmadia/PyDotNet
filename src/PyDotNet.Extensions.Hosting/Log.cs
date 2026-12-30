@@ -57,4 +57,13 @@ internal static partial class Log
         Level = LogLevel.Information,
         Message = "PyDotNet: draining, allowing up to {Timeout} for in-flight Python work.")]
     internal static partial void Draining(this ILogger logger, TimeSpan timeout);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "PyDotNet: running {Module}.{Function} in the background.")]
+    internal static partial void BackgroundServiceStarting(this ILogger logger, string module, string function);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "PyDotNet: background coroutine {Module}.{Function} returned; the service has stopped.")]
+    internal static partial void BackgroundServiceReturned(this ILogger logger, string module, string function);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "PyDotNet: background coroutine {Module}.{Function} was cancelled as the host stopped.")]
+    internal static partial void BackgroundServiceCancelled(this ILogger logger, string module, string function);
 }
