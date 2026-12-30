@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: Pcolormesh and Contour.** `Axes.Pcolormesh` (optionally at x/y coordinates)
+  returns a `QuadMesh`, and `Axes.Contour` draws lines or filled bands (`ContourOptions`) and
+  returns a `ContourSet` with `Levels` and `Label()`. `Figure.Colorbar` takes either through
+  the new `IColorMappable`, which `AxesImage` also implements. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
+
 - **Torch: model loading and inference.** `TorchModel` loads a `torch.export` program
   (`LoadExported`), a TorchScript file where torch still supports it, or wraps a Python module
   (`FromPyObject`, with `LoadStateDict` using `weights_only`), and runs it with `Forward`,

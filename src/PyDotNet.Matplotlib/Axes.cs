@@ -97,6 +97,92 @@ public sealed class Axes : IDisposable
         return ImshowCore(array, options ?? new HeatmapOptions());
     }
 
+    /// <summary>
+    /// Draws <paramref name="z"/> as a grid of coloured cells (<c>ax.pcolormesh</c>), one cell per
+    /// value, with row 0 at the bottom. Unlike <see cref="Imshow(double[,], HeatmapOptions)"/>, cells
+    /// keep their aspect to the axes' data scale.
+    /// </summary>
+    /// <param name="z">The values, rows × columns.</param>
+    /// <param name="colorMap">Colour map name.</param>
+    /// <param name="vMin">Value at the bottom of the colour scale, or <see langword="null"/> for the data minimum.</param>
+    /// <param name="vMax">Value at the top of the colour scale, or <see langword="null"/> for the data maximum.</param>
+    public QuadMesh Pcolormesh(double[,] z, string colorMap = "viridis", double? vMin = null, double? vMax = null)
+    {
+        ArgumentNullException.ThrowIfNull(z);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var values = Grid(z);
+        return PcolormeshCore([values], colorMap, vMin, vMax);
+    }
+
+    /// <summary>
+    /// Draws <paramref name="z"/> as coloured cells at the given coordinates (<c>ax.pcolormesh(x, y, z, shading="auto")</c>):
+    /// <paramref name="x"/> has one value per column and <paramref name="y"/> one per row (cell
+    /// centres), or one more each (cell edges).
+    /// </summary>
+    public QuadMesh Pcolormesh(double[] x, double[] y, double[,] z, string colorMap = "viridis", double? vMin = null, double? vMax = null)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(y);
+        ArgumentNullException.ThrowIfNull(z);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var xs = _pins.AsNumpy(x, x.Length);
+        using var ys = _pins.AsNumpy(y, y.Length);
+        using var values = Grid(z);
+        return PcolormeshCore([xs, ys, values], colorMap, vMin, vMax);
+    }
+
+    /// <summary>
+    /// Draws contour lines, or filled contours with <see cref="ContourOptions.Filled"/>, of
+    /// <paramref name="z"/> (<c>ax.contour</c> / <c>ax.contourf</c>), with row 0 at the bottom.
+    /// </summary>
+    public ContourSet Contour(double[,] z, ContourOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(z);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var values = Grid(z);
+        return ContourCore([values], options ?? new ContourOptions());
+    }
+
+    /// <summary>
+    /// Draws contours of <paramref name="z"/> at the given coordinates: <paramref name="x"/> has
+    /// one value per column and <paramref name="y"/> one per row.
+    /// </summary>
+    public ContourSet Contour(double[] x, double[] y, double[,] z, ContourOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(x);
+        ArgumentNullException.ThrowIfNull(y);
+        ArgumentNullException.ThrowIfNull(z);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var xs = _pins.AsNumpy(x, x.Length);
+        using var ys = _pins.AsNumpy(y, y.Length);
+        using var values = Grid(z);
+        return ContourCore([xs, ys, values], options ?? new ContourOptions());
+    }
+
+    private PyObject Grid(double[,] z)
+    {
+        var flat = new double[z.Length];
+        Buffer.BlockCopy(z, 0, flat, 0, flat.Length * sizeof(double));
+        return _pins.AsNumpy(flat, z.GetLength(0), z.GetLength(1));
+    }
+
+    private QuadMesh PcolormeshCore(object?[] args, string colorMap, double? vMin, double? vMax)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(colorMap);
+        var kwargs = new Dictionary<string, object?> { ["cmap"] = colorMap, ["shading"] = "auto" };
+        if (vMin is { } min) { kwargs["vmin"] = min; }
+        if (vMax is { } max) { kwargs["vmax"] = max; }
+        using var fn = _ax.GetAttr("pcolormesh");
+        return new QuadMesh(fn.Call(args, kwargs));
+    }
+
+    private ContourSet ContourCore(object?[] args, ContourOptions options)
+    {
+        using var fn = _ax.GetAttr(options.Filled ? "contourf" : "contour");
+        var kwargs = options.ToKwargs();
+        return new ContourSet(kwargs.Count == 0 ? fn.Call(args) : fn.Call(args, kwargs));
+    }
+
     private AxesImage ImshowCore(PyObject image, HeatmapOptions options)
     {
         var kwargs = new Dictionary<string, object?> { ["cmap"] = options.ColorMap, ["aspect"] = options.Aspect };
@@ -477,7 +563,7 @@ public sealed class Axes : IDisposable
 
     /// <summary>
     /// Draws a 2-D array as a heatmap (<c>ax.imshow</c>) with <paramref name="options"/>, and
-    /// returns the image, which <see cref="Figure.Colorbar"/> takes.
+    /// returns the image, which <see cref="Figure.Colorbar(AxesImage, string?)"/> takes.
     /// </summary>
     /// <param name="data">Row-major 2-D data; row 0 is at the top unless <see cref="HeatmapOptions.Origin"/> says otherwise.</param>
     /// <param name="options">Colour map, scale, interpolation and origin.</param>
