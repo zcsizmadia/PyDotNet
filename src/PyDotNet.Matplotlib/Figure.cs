@@ -68,13 +68,21 @@ public sealed class Figure : IDisposable
     /// </summary>
     /// <param name="image">An image from <see cref="Axes.Imshow(double[,], HeatmapOptions)"/>.</param>
     /// <param name="label">Optional label along the bar.</param>
-    public void Colorbar(AxesImage image, string? label = null)
+    public void Colorbar(AxesImage image, string? label = null) => Colorbar((IColorMappable)image, label);
+
+    /// <summary>
+    /// Adds a colour scale for <paramref name="mappable"/>, such as a <see cref="QuadMesh"/> or
+    /// <see cref="ContourSet"/>, next to its axes (<c>fig.colorbar</c>).
+    /// </summary>
+    /// <param name="mappable">What the colour scale describes.</param>
+    /// <param name="label">An optional label along the bar.</param>
+    public void Colorbar(IColorMappable mappable, string? label = null)
     {
-        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(mappable);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         using var colorbar = _fig.GetAttr("colorbar");
-        using var bar = colorbar.Call(image.AsPyObject());
+        using var bar = colorbar.Call(mappable.AsPyObject());
         if (label is not null)
         {
             using var setLabel = bar.GetAttr("set_label");

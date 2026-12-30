@@ -4,13 +4,13 @@ namespace PyDotNet.Matplotlib;
 
 /// <summary>
 /// An image drawn by <see cref="Axes.Imshow(double[,], HeatmapOptions)"/>: a
-/// <c>matplotlib.image.AxesImage</c>. Pass it to <see cref="Figure.Colorbar"/> to add a
+/// <c>matplotlib.image.AxesImage</c>. Pass it to <see cref="Figure.Colorbar(AxesImage, string?)"/> to add a
 /// colour scale.
 /// </summary>
 /// <remarks>
 /// Disposing it releases this handle only; the image stays on the axes.
 /// </remarks>
-public sealed class AxesImage : IDisposable
+public sealed class AxesImage : IColorMappable, IDisposable
 {
     private readonly PyObject _image;
     private bool _disposed;

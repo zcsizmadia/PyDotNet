@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: Pcolormesh and Contour.** `Axes.Pcolormesh` (optionally at x/y coordinates)
+  returns a `QuadMesh`, and `Axes.Contour` draws lines or filled bands (`ContourOptions`) and
+  returns a `ContourSet` with `Levels` and `Label()`. `Figure.Colorbar` takes either through
+  the new `IColorMappable`, which `AxesImage` also implements. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
+
 - **Matplotlib: zero-copy inputs.** `Axes.Plot` and `Scatter` take `ReadOnlyMemory<double>`,
   and `Imshow` takes row-major `ReadOnlyMemory<double>` or any 2-D array `PyObject`. The
   memory is pinned and handed over as a NumPy view until the figure is disposed, instead of
