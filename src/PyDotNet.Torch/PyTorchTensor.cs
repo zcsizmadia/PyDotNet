@@ -929,6 +929,60 @@ public sealed class PyTorchTensor : PyTensor
         return TorchFactory(interp, "empty", shape, dtype, requiresGrad);
     }
 
+    /// <summary>Creates a tensor filled with zeros, directly on <paramref name="device"/>.</summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Zeros(
+        PyInterpreter interp,
+        int[] shape,
+        string device,
+        TensorDataType dtype = TensorDataType.Float32,
+        bool requiresGrad = false)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentNullException.ThrowIfNull(shape);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        return TorchFactory(interp, "zeros", shape, dtype, requiresGrad, device);
+    }
+
+    /// <summary>Creates a tensor filled with ones, directly on <paramref name="device"/>.</summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Ones(
+        PyInterpreter interp,
+        int[] shape,
+        string device,
+        TensorDataType dtype = TensorDataType.Float32,
+        bool requiresGrad = false)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentNullException.ThrowIfNull(shape);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        return TorchFactory(interp, "ones", shape, dtype, requiresGrad, device);
+    }
+
+    /// <summary>Creates an uninitialized tensor, directly on <paramref name="device"/>.</summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Empty(
+        PyInterpreter interp,
+        int[] shape,
+        string device,
+        TensorDataType dtype = TensorDataType.Float32,
+        bool requiresGrad = false)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentNullException.ThrowIfNull(shape);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        return TorchFactory(interp, "empty", shape, dtype, requiresGrad, device);
+    }
+
     /// <summary>
     /// Creates a 1-D tensor with evenly spaced values in the half-open interval
     /// [<paramref name="start"/>, <paramref name="end"/>).
@@ -971,6 +1025,42 @@ public sealed class PyTorchTensor : PyTensor
     }
 
     /// <summary>
+    /// Creates a 1-D <c>float32</c> tensor with evenly spaced values in
+    /// [<paramref name="start"/>, <paramref name="end"/>), directly on <paramref name="device"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Arange(PyInterpreter interp, float start, float end, float step, string device)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        using var torchMod = interp.ImportModule("torch");
+        using var result = torchMod.Call("arange", [start, end, step], new Dictionary<string, object?> { ["device"] = device });
+        return From(result);
+    }
+
+    /// <summary>
+    /// Creates a 1-D tensor of integers in [<paramref name="start"/>, <paramref name="end"/>)
+    /// with the given <paramref name="dtype"/>, directly on <paramref name="device"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Arange(PyInterpreter interp, long start, long end, long step, TensorDataType dtype, string device)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        using var torchMod = interp.ImportModule("torch");
+        using var dtypeObj = torchMod.GetAttr(TensorDataTypeToTorchString(dtype));
+        var kwargs = new Dictionary<string, object?> { ["dtype"] = dtypeObj, ["device"] = device };
+        using var result = torchMod.Call("arange", [start, end, step], kwargs);
+        return From(result);
+    }
+
+    /// <summary>
     /// Creates a 1-D tensor with <paramref name="steps"/> evenly spaced values between
     /// <paramref name="start"/> and <paramref name="end"/> (inclusive).
     /// </summary>
@@ -979,6 +1069,24 @@ public sealed class PyTorchTensor : PyTensor
         ArgumentNullException.ThrowIfNull(interp);
         using var torchMod = interp.ImportModule("torch");
         using var result = torchMod.Call("linspace", start, end, steps);
+        return From(result);
+    }
+
+    /// <summary>
+    /// Creates a 1-D tensor with <paramref name="steps"/> evenly spaced values between
+    /// <paramref name="start"/> and <paramref name="end"/> (inclusive), directly on
+    /// <paramref name="device"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Linspace(PyInterpreter interp, float start, float end, int steps, string device)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        using var torchMod = interp.ImportModule("torch");
+        using var result = torchMod.Call("linspace", [start, end, steps], new Dictionary<string, object?> { ["device"] = device });
         return From(result);
     }
 
@@ -996,6 +1104,31 @@ public sealed class PyTorchTensor : PyTensor
         using var torchMod = interp.ImportModule("torch");
         using var dtypeObj = torchMod.GetAttr(TensorDataTypeToTorchString(dtype));
         var kwargs = new Dictionary<string, object?> { ["dtype"] = dtypeObj };
+        using var result = torchMod.Call("full", [shape, (double)fillValue], kwargs);
+        return From(result);
+    }
+
+    /// <summary>
+    /// Creates a tensor with the given <paramref name="shape"/> filled with
+    /// <paramref name="fillValue"/>, directly on <paramref name="device"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>device</c> is a torch device as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </remarks>
+    public static PyTorchTensor Full(
+        PyInterpreter interp,
+        int[] shape,
+        float fillValue,
+        string device,
+        TensorDataType dtype = TensorDataType.Float32)
+    {
+        ArgumentNullException.ThrowIfNull(interp);
+        ArgumentNullException.ThrowIfNull(shape);
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        using var torchMod = interp.ImportModule("torch");
+        using var dtypeObj = torchMod.GetAttr(TensorDataTypeToTorchString(dtype));
+        var kwargs = new Dictionary<string, object?> { ["dtype"] = dtypeObj, ["device"] = device };
         using var result = torchMod.Call("full", [shape, (double)fillValue], kwargs);
         return From(result);
     }
@@ -1065,6 +1198,40 @@ public sealed class PyTorchTensor : PyTensor
         ArgumentNullException.ThrowIfNull(shape);
 
         return FromMemory(interp, data.AsMemory(), Array.ConvertAll(shape, d => (long)d));
+    }
+
+    /// <summary>
+    /// Creates a tensor from a .NET array on <paramref name="device"/>. On <c>"cpu"</c> it is
+    /// the zero-copy tensor <see cref="FromArray{T}(PyInterpreter, T[], int[])"/> returns; on
+    /// any other device the data is copied there, and the array is free to reuse once this
+    /// returns.
+    /// </summary>
+    /// <typeparam name="T">An unmanaged numeric element type.</typeparam>
+    /// <param name="interp">The active Python interpreter.</param>
+    /// <param name="data">The source data (must be contiguous, row-major).</param>
+    /// <param name="shape">Tensor shape; product must equal <c>data.Length</c>.</param>
+    /// <param name="device">
+    /// The torch device to create it on, as torch spells it: <c>"cpu"</c>, <c>"cuda"</c>,
+    /// <c>"cuda:1"</c>, <c>"mps"</c>. An unknown or unavailable device raises a Python error.
+    /// </param>
+    public static PyTorchTensor FromArray<T>(
+        PyInterpreter interp,
+        T[] data,
+        int[] shape,
+        string device)
+        where T : unmanaged
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(device);
+        var cpu = FromArray(interp, data, shape);
+        if (string.Equals(device, "cpu", StringComparison.OrdinalIgnoreCase))
+        {
+            return cpu;
+        }
+
+        using (cpu)
+        {
+            return cpu.To(device);
+        }
     }
 
     /// <summary>
@@ -1347,7 +1514,8 @@ public sealed class PyTorchTensor : PyTensor
         string funcName,
         int[] shape,
         TensorDataType dtype,
-        bool requiresGrad)
+        bool requiresGrad,
+        string? device = null)
     {
         using var torchMod = interp.ImportModule("torch");
         using var dtypeObj = torchMod.GetAttr(TensorDataTypeToTorchString(dtype));
@@ -1356,6 +1524,11 @@ public sealed class PyTorchTensor : PyTensor
             ["dtype"] = dtypeObj,
             ["requires_grad"] = requiresGrad,
         };
+        if (device is not null)
+        {
+            kwargs["device"] = device;
+        }
+
         using var result = torchMod.Call(funcName, [shape], kwargs);
         return From(result);
     }

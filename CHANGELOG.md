@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: create tensors on a device.** `Zeros`, `Ones`, `Empty`, `Full`, `Arange`,
+  `Linspace` and `FromArray` have overloads taking a `string device` (`"cuda"`, `"mps"`, …).
+  The factories allocate directly on the device; `FromArray` stays zero-copy on `"cpu"` and
+  copies to any other device. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+
 - **`DataFrame.ToRecords<T>()`.** Reads a frame into a `List<T>` of records, classes or
   structs, matching columns to constructor parameters and properties by name (`first_name`
   fills `FirstName`). Nulls read into nullable members; integers convert checked, strings and
