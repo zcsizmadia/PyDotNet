@@ -1,6 +1,7 @@
 using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Types;
+using PyDotNet.Matplotlib.Internal;
 
 namespace PyDotNet.Matplotlib;
 
@@ -17,11 +18,103 @@ namespace PyDotNet.Matplotlib;
 public sealed class Axes : IDisposable
 {
     private readonly PyObject _ax;
+    private readonly PinnedBuffers _pins;
     private bool _disposed;
 
-    internal Axes(PyObject ax)
+    // The pins belong to the figure, shared by all its axes, and are released when the
+    // figure is disposed, not the axes: in a subplot grid an Axes can be disposed first.
+    internal Axes(PyObject ax, PinnedBuffers pins)
     {
         _ax = ax;
+        _pins = pins;
+    }
+
+    // ── Zero-copy inputs ──────────────────────────────────────────────────
+
+    /// <summary>
+    /// Draws a line chart (<c>ax.plot</c>) from .NET memory without boxing each value into a
+    /// Python list: the memory is pinned and handed to Matplotlib as a NumPy view, and stays
+    /// pinned until the figure is disposed. Don't change it before then.
+    /// </summary>
+    /// <param name="x">X-axis values.</param>
+    /// <param name="y">Y-axis values, as many as <paramref name="x"/>.</param>
+    /// <param name="options">Markers, line style and the other <see cref="LineOptions"/>, or <see langword="null"/>.</param>
+    public void Plot(ReadOnlyMemory<double> x, ReadOnlyMemory<double> y, LineOptions? options = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireSameLength(x.Length, y.Length);
+        using var xs = _pins.AsNumpy(x, x.Length);
+        using var ys = _pins.AsNumpy(y, y.Length);
+        CallAxesMethod("plot", [xs, ys], options?.ToKwargs());
+    }
+
+    /// <summary>
+    /// Draws a scatter chart (<c>ax.scatter</c>) from .NET memory without boxing; see
+    /// <see cref="Plot(ReadOnlyMemory{double}, ReadOnlyMemory{double}, LineOptions?)"/> for how
+    /// the memory is held.
+    /// </summary>
+    public void Scatter(ReadOnlyMemory<double> x, ReadOnlyMemory<double> y, string? color = null, string? label = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireSameLength(x.Length, y.Length);
+        using var xs = _pins.AsNumpy(x, x.Length);
+        using var ys = _pins.AsNumpy(y, y.Length);
+        var kwargs = new Dictionary<string, object?>();
+        if (color is not null) { kwargs["color"] = color; }
+        if (label is not null) { kwargs["label"] = label; }
+        CallAxesMethod("scatter", [xs, ys], kwargs);
+    }
+
+    /// <summary>
+    /// Displays row-major <paramref name="data"/> of <paramref name="rows"/> × <paramref name="cols"/>
+    /// as a heatmap (<c>ax.imshow</c>) without copying it into Python lists; the memory stays
+    /// pinned until the figure is disposed.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="data"/> doesn't hold <paramref name="rows"/> × <paramref name="cols"/> values.</exception>
+    public AxesImage Imshow(ReadOnlyMemory<double> data, int rows, int cols, HeatmapOptions? options = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rows);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cols);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (data.Length != (long)rows * cols)
+        {
+            throw new ArgumentException($"{data.Length} values given for a {rows} x {cols} image.", nameof(data));
+        }
+
+        using var image = _pins.AsNumpy(data, rows, cols);
+        return ImshowCore(image, options ?? new HeatmapOptions());
+    }
+
+    /// <summary>
+    /// Displays any 2-D array-like Python object as a heatmap (<c>ax.imshow</c>), such as a
+    /// NumPy array from <c>PyDotNet.NumPy</c>'s <c>NdArray.AsPyObject()</c>, without converting
+    /// it. The caller still owns <paramref name="array"/>.
+    /// </summary>
+    public AxesImage Imshow(PyObject array, HeatmapOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return ImshowCore(array, options ?? new HeatmapOptions());
+    }
+
+    private AxesImage ImshowCore(PyObject image, HeatmapOptions options)
+    {
+        var kwargs = new Dictionary<string, object?> { ["cmap"] = options.ColorMap, ["aspect"] = options.Aspect };
+        if (options.VMin is { } vmin) { kwargs["vmin"] = vmin; }
+        if (options.VMax is { } vmax) { kwargs["vmax"] = vmax; }
+        if (options.Interpolation is not null) { kwargs["interpolation"] = options.Interpolation; }
+        if (options.Origin is not null) { kwargs["origin"] = options.Origin; }
+
+        using var imshow = _ax.GetAttr("imshow");
+        return new AxesImage(imshow.Call([image], kwargs));
+    }
+
+    private static void RequireSameLength(int x, int y)
+    {
+        if (x != y)
+        {
+            throw new ArgumentException($"x has {x} values and y has {y}; they must match.");
+        }
     }
 
     // ── Plot types ────────────────────────────────────────────────────────
@@ -397,25 +490,13 @@ public sealed class Axes : IDisposable
         int rows = data.GetLength(0);
         int cols = data.GetLength(1);
 
-        // Convert to jagged array so TypeConverter builds a Python list-of-lists.
-        var jagged = new double[rows][];
-        for (int r = 0; r < rows; r++)
-        {
-            jagged[r] = new double[cols];
-            for (int c = 0; c < cols; c++)
-            {
-                jagged[r][c] = data[r, c];
-            }
-        }
+        // One flat copy (a rectangular array can't be handed over as Memory<double>), then
+        // zero-copy from there, rather than a jagged copy and a Python list of lists.
+        var flat = new double[data.Length];
+        Buffer.BlockCopy(data, 0, flat, 0, flat.Length * sizeof(double));
 
-        var kwargs = new Dictionary<string, object?> { ["cmap"] = options.ColorMap, ["aspect"] = options.Aspect };
-        if (options.VMin is { } vmin) { kwargs["vmin"] = vmin; }
-        if (options.VMax is { } vmax) { kwargs["vmax"] = vmax; }
-        if (options.Interpolation is not null) { kwargs["interpolation"] = options.Interpolation; }
-        if (options.Origin is not null) { kwargs["origin"] = options.Origin; }
-
-        using var imshow = _ax.GetAttr("imshow");
-        return new AxesImage(imshow.Call([jagged], kwargs));
+        using var image = _pins.AsNumpy(flat, rows, cols);
+        return ImshowCore(image, options);
     }
 
     /// <summary>
@@ -676,7 +757,7 @@ public sealed class Axes : IDisposable
                 PythonException.ThrowIfPythonErrorOccurred();
             }
 
-            return new Axes(PyObject.FromNewReference(axHandle));
+            return new Axes(PyObject.FromNewReference(axHandle), _pins);
         }
         finally
         {

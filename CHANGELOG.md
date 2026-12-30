@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Matplotlib: zero-copy inputs.** `Axes.Plot` and `Scatter` take `ReadOnlyMemory<double>`,
+  and `Imshow` takes row-major `ReadOnlyMemory<double>` or any 2-D array `PyObject`. The
+  memory is pinned and handed over as a NumPy view until the figure is disposed, instead of
+  being converted value by value; `Imshow(double[,])` now copies once instead of twice. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
+
 - **NumPy: more axis reductions.** `NdArray.MinAxis`, `MaxAxis`, `ArgMinAxis` and `ArgMaxAxis`
   (int64 positions), `CumsumAxis` and `CumprodAxis`, and a `keepDims` option on them and on
   `SumAxis`, `MeanAxis`, `VarAxis` and `StdAxis`. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))

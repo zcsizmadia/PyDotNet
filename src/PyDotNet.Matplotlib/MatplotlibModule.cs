@@ -2,6 +2,7 @@ using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
+using PyDotNet.Matplotlib.Internal;
 
 namespace PyDotNet.Matplotlib;
 
@@ -112,7 +113,8 @@ public sealed class MatplotlibModule : IDisposable
 
         var figObj = PyObject.FromNewReference(figHandle);
         var axObj  = PyObject.FromNewReference(axHandle);
-        return new Figure(figObj, new Axes(axObj));
+        var pins = new PinnedBuffers();
+        return new Figure(figObj, new Axes(axObj, pins), pins);
     }
 
     /// <summary>
@@ -156,6 +158,7 @@ public sealed class MatplotlibModule : IDisposable
         var figObj = PyObject.FromNewReference(figHandle);
 
         // Build the C# Axes[rows, cols] grid by indexing into the numpy 2-D array.
+        var pins = new PinnedBuffers();
         var axesGrid = new Axes[rows, cols];
         for (int r = 0; r < rows; r++)
         {
@@ -168,7 +171,7 @@ public sealed class MatplotlibModule : IDisposable
                 {
                     var axHandle = NativeMethods.PySequence_GetItem(rowHandle, c);
                     if (axHandle == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
-                    axesGrid[r, c] = new Axes(PyObject.FromNewReference(axHandle));
+                    axesGrid[r, c] = new Axes(PyObject.FromNewReference(axHandle), pins);
                 }
             }
             finally
@@ -178,7 +181,7 @@ public sealed class MatplotlibModule : IDisposable
         }
 
         // Figure gets axes[0,0] as its primary Axes, but does NOT own the grid (ownsAxes=false).
-        return (new Figure(figObj, axesGrid[0, 0], ownsAxes: false), axesGrid);
+        return (new Figure(figObj, axesGrid[0, 0], pins, ownsAxes: false), axesGrid);
     }
 
     /// <inheritdoc/>
