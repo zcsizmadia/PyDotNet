@@ -85,13 +85,9 @@ public sealed class TorchScope : IDisposable
         }
 
         _disposed = true;
-        try
+        using (_context)
         {
             _context.ExitContext();
-        }
-        finally
-        {
-            _context.Dispose();
         }
     }
 
