@@ -24,6 +24,9 @@ previously published version, and the build fails on an unintended breaking API 
   `ForwardMany` or `ForwardDict` inside `torch.inference_mode()`. `TorchScope` holds
   `NoGrad`, `InferenceMode` or `Autocast` for a block, checked to end on its own thread, and
   `TorchDevice` reports CUDA/MPS availability and memory. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+- **NumPy: more axis reductions.** `NdArray.MinAxis`, `MaxAxis`, `ArgMinAxis` and `ArgMaxAxis`
+  (int64 positions), `CumsumAxis` and `CumprodAxis`, and a `keepDims` option on them and on
+  `SumAxis`, `MeanAxis`, `VarAxis` and `StdAxis`. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
 - **NumPy: slicing and element access.** `NdArray.Slice(params Range[])` returns a view, like
   `a[1:3, :, -2:]` written `a.Slice(1..3, .., ^2..)`; `Take(indices, axis?)`; and
   `GetItem<T>`/`SetItem<T>` for single elements. `ToArray<T>` now reads strided views (slices,
