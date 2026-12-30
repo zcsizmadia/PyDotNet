@@ -44,7 +44,9 @@ PyRuntime.Shutdown();
 
 ## Headless rendering
 
-`MatplotlibModule.Import` activates the `Agg` backend before importing `matplotlib.pyplot`. The Agg backend renders entirely in-process to a memory buffer with no dependency on a display server or GUI toolkit. This makes it safe to use in web servers, background services, and containers.
+`MatplotlibModule.Import` activates the `Agg` backend. The Agg backend renders entirely in-process to a memory buffer with no dependency on a display server or GUI toolkit. This makes it safe to use in web servers, background services, and containers.
+
+Figures are created as `matplotlib.figure.Figure` objects, not through `pyplot`, as Matplotlib recommends for servers. Pyplot keeps a global registry of figures, and numbering new ones isn't thread-safe, so two requests creating figures at the same moment could be handed the same figure. Figures created here aren't in that registry: `plt.gcf()` and `plt.show()` don't see them.
 
 The backend switch is idempotent: if `Agg` is already active it is a no-op.
 
@@ -76,7 +78,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `Tight()` | Calls `tight_layout()` to prevent labels and titles from being clipped. |
 | `AsPyObject()` | The underlying `matplotlib.figure.Figure`, for anything not wrapped. Don't dispose it. |
 | `Call(method, args, kwargs?)` | Call any `Figure` method by name; dispose the returned object. |
-| `Dispose()` | Closes the figure (`plt.close(fig)`), so pyplot no longer holds it, and releases it. |
+| `Dispose()` | Releases the figure. |
 
 ### `Axes`
 
