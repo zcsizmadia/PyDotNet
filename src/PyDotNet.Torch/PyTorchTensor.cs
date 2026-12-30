@@ -587,6 +587,71 @@ public sealed class PyTorchTensor : PyTensor
     public PyTorchTensor Narrow(int dim, long start, long length) => CallTensorMethod("narrow", dim, start, length);
 
     /// <summary>
+    /// A view cut by one <see cref="Range"/> per leading dimension, like <c>t[1:3, :, -2:]</c>
+    /// in Python: <c>t[1..3, .., ^2..]</c>. Dimensions not given are kept whole.
+    /// </summary>
+    /// <remarks>
+    /// The same as <see cref="Slice(Range[])"/>. Single-element indexing that drops a
+    /// dimension, like <c>t[0]</c>, is <see cref="Select(int, long)"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">More ranges than the tensor has dimensions.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A range falls outside its dimension.</exception>
+    // Item<T>() already takes the default indexer name, "Item".
+    [IndexerName("Ranges")]
+    public PyTorchTensor this[params Range[] ranges] => Slice(ranges);
+
+    /// <summary>
+    /// A view cut by one <see cref="Range"/> per leading dimension (<c>tensor.narrow</c> per
+    /// dimension): <c>t.Slice(1..3, .., ^2..)</c> is Python's <c>t[1:3, :, -2:]</c>.
+    /// Dimensions not given are kept whole.
+    /// </summary>
+    /// <remarks>
+    /// The view shares memory with this tensor, so writes through either show in both. Ranges
+    /// follow .NET rules: one outside its dimension throws instead of being clamped as Python
+    /// slicing would.
+    /// </remarks>
+    /// <exception cref="ArgumentException">More ranges than the tensor has dimensions.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A range falls outside its dimension.</exception>
+    public PyTorchTensor Slice(params Range[] ranges)
+    {
+        ArgumentNullException.ThrowIfNull(ranges);
+        var shape = Shape;
+        if (ranges.Length > shape.Count)
+        {
+            throw new ArgumentException(
+                $"{ranges.Length} ranges given for a tensor with {shape.Count} dimensions.", nameof(ranges));
+        }
+
+        // Resolve every range first, so a bad one throws before any view is made.
+        var cuts = new (int Start, int Length)[ranges.Length];
+        for (var dim = 0; dim < ranges.Length; dim++)
+        {
+            var size = shape[dim];
+            if (size > int.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(ranges), $"Dimension {dim} has {size} entries, more than a Range can index.");
+            }
+
+            cuts[dim] = ranges[dim].GetOffsetAndLength((int)size);
+        }
+
+        var view = CallTensorMethod("view_as", this);
+        for (var dim = 0; dim < cuts.Length; dim++)
+        {
+            if (cuts[dim].Start == 0 && cuts[dim].Length == shape[dim])
+            {
+                continue;
+            }
+
+            using var previous = view;
+            view = previous.Narrow(dim, cuts[dim].Start, cuts[dim].Length);
+        }
+
+        return view;
+    }
+
+    /// <summary>
     /// The entry at <paramref name="index"/> along <paramref name="dim"/>, with that
     /// dimension removed (<c>tensor.select</c>, <c>t[i]</c> for <c>dim</c> 0). A view.
     /// </summary>
@@ -696,22 +761,17 @@ public sealed class PyTorchTensor : PyTensor
     }
 
     /// <summary>
-    /// Copies all tensor elements to a managed array.
-    /// If the tensor requires grad, it is automatically detached first.
+    /// Copies all tensor elements to a managed array, in row-major (C) order, as
+    /// <see cref="CopyTo{T}(Span{T})"/> does: a grad-tracking tensor is detached, a GPU tensor
+    /// copied to the CPU, and a strided view such as a slice or transpose made contiguous first.
     /// </summary>
     /// <typeparam name="T">The unmanaged element type.</typeparam>
     public T[] ToArray<T>()
         where T : unmanaged
     {
-        if (RequiresGrad)
-        {
-            using var detached = Detach();
-            using var dlpack = DLPackTensor.From(detached);
-            return dlpack.ToArray<T>();
-        }
-
-        using var dlpack2 = DLPackTensor.From(this);
-        return dlpack2.ToArray<T>();
+        var result = new T[ElementCount];
+        CopyTo<T>(result);
+        return result;
     }
 
     /// <summary>
