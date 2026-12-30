@@ -144,10 +144,33 @@ Ways to get one:
 |---|---|
 | `TorchModel.LoadExported(interp, path, device?)` | A `torch.export` program saved with `torch.export.save` (`.pt2`), PyTorch's deployment format. Its train/eval behaviour is fixed at export time, so export from a model in eval mode; `Eval()` isn't supported on it. |
 | `TorchModel.LoadTorchScript(interp, path, device?)` | A TorchScript file, on torch versions that still have `torch.jit.load`. TorchScript has been removed from current torch (2.16 has no `torch.jit.load`); there this throws `NotSupportedException`. Re-export the model with `torch.export`. |
-| `TorchModel.FromPyObject(module)` | A `torch.nn.Module` built in Python, such as one from a model library. Follow it with `LoadStateDict(path)` to load weights and `Eval()` to switch dropout and batch norm to inference behaviour. |
+| `TorchModel.FromPyObject(module)` | A `torch.nn.Module` built in Python, such as one from a model library. Follow it with `LoadStateDict(path)` or `LoadSafetensors(path)` to load weights, and `Eval()` to switch dropout and batch norm to inference behaviour. |
 
-`LoadStateDict` uses `torch.load(path, weights_only=True)`, which refuses pickled code, so an
-untrusted weights file can't run anything.
+Loading weights into a module:
+
+- **`LoadStateDict(path, strict)`** uses `torch.load(path, weights_only=True)`, which refuses
+  pickled code.
+- **`LoadSafetensors(path, strict)`** reads a `.safetensors` file through
+  `safetensors.torch.load_model`, which also restores weights that `save_model` stored only once
+  because they were tied. It needs the `safetensors` package (`pip install safetensors`), and
+  throws `PyModuleNotFoundError` without it.
+
+Neither format can run code, so an untrusted weights file is safe to load with either. With
+`strict: false`, keys the module doesn't have, and parameters the file lacks, are ignored.
+
+`TorchSafetensors` reads and writes the format's named tensors directly:
+
+```csharp
+var tensors = TorchSafetensors.Load(interp, "embeddings.safetensors", device: "cuda");
+using var table = tensors["embeddings"];
+
+TorchSafetensors.Save(interp, "out.safetensors",
+    new Dictionary<string, PyTorchTensor> { ["embeddings"] = table },
+    metadata: new Dictionary<string, string> { ["format"] = "pt" });
+```
+
+Dispose every loaded tensor. `Save` needs contiguous tensors that don't share memory, as
+`safetensors` itself does.
 
 Running it:
 
