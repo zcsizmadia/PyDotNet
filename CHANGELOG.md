@@ -18,6 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
+  `Melt(idColumns, valueColumns, variableName, valueName)` return the same flat frame on pandas
+  and Polars: an explicit aggregate (`first` by default), new columns named by their value as
+  text and sorted, rows sorted by the index, and nulls for missing combinations. ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
+
 - **Torch: `FromMemory` and `CopyTo`.** `PyTorchTensor.FromMemory<T>(interp, Memory<T>, shape)`
   lays a tensor over any .NET memory without copying, and `CopyTo<T>(Span<T>)` copies a tensor
   into memory you own, from a GPU tensor, a strided view or a grad-tracking tensor. `FromArray`

@@ -477,6 +477,133 @@ public sealed class DataFrame : IDisposable
         return FromPyObject(result);
     }
 
+    private static readonly Dictionary<string, (string Pandas, string Polars)> PivotAggregates = new(StringComparer.Ordinal)
+    {
+        ["first"] = ("first", "first"),
+        ["last"] = ("last", "last"),
+        ["sum"] = ("sum", "sum"),
+        ["mean"] = ("mean", "mean"),
+        ["median"] = ("median", "median"),
+        ["min"] = ("min", "min"),
+        ["max"] = ("max", "max"),
+        ["count"] = ("count", "len"),
+    };
+
+    /// <summary>
+    /// Spreads <paramref name="values"/> into one column per distinct value of
+    /// <paramref name="on"/>, with one row per value of <paramref name="index"/> (pandas
+    /// <c>pivot_table</c>, Polars <c>pivot</c>). Both backends return the same flat frame:
+    /// <paramref name="index"/> first, then the new columns, named by their value as text and
+    /// sorted; rows sorted by <paramref name="index"/>; a missing combination is null.
+    /// </summary>
+    /// <param name="index">The column whose values become the rows.</param>
+    /// <param name="on">The column whose values become the new columns.</param>
+    /// <param name="values">The column whose values fill the cells.</param>
+    /// <param name="aggregate">
+    /// How rows sharing an index and a column combine: <c>first</c> (the default), <c>last</c>,
+    /// <c>sum</c>, <c>mean</c>, <c>median</c>, <c>min</c>, <c>max</c> or <c>count</c>.
+    /// Stated explicitly because the backends' own defaults differ: pandas takes the mean and
+    /// Polars refuses duplicates.
+    /// </param>
+    public DataFrame Pivot(string index, string on, string values, string aggregate = "first")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(index);
+        ArgumentException.ThrowIfNullOrWhiteSpace(on);
+        ArgumentException.ThrowIfNullOrWhiteSpace(values);
+        ArgumentNullException.ThrowIfNull(aggregate);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!PivotAggregates.TryGetValue(aggregate, out var names))
+        {
+            throw new ArgumentException(
+                $"Unknown aggregate '{aggregate}'. Use one of: {string.Join(", ", PivotAggregates.Keys)}.",
+                nameof(aggregate));
+        }
+
+        if (IsPandas())
+        {
+            using var pivotTable = _obj.GetAttr("pivot_table");
+            using var table = pivotTable.Call([], new Dictionary<string, object?>
+            {
+                ["index"] = index,
+                ["columns"] = on,
+                ["values"] = values,
+                ["aggfunc"] = names.Pandas,
+                ["dropna"] = false,
+            });
+
+            // Back to a flat frame, with the new columns named as text like Polars names them.
+            using var resetIndex = table.GetAttr("reset_index");
+            using var flat = resetIndex.Call();
+            using var columns = flat.GetAttr("columns");
+            using var astype = columns.GetAttr("astype");
+            using var textColumns = astype.Call("str");
+            using var setAxis = flat.GetAttr("set_axis");
+            using var result = setAxis.Call([textColumns], new Dictionary<string, object?> { ["axis"] = 1 });
+            return FromPyObject(result);
+        }
+        else
+        {
+            using var pivot = _obj.GetAttr("pivot");
+            using var wide = pivot.Call([], new Dictionary<string, object?>
+            {
+                ["on"] = on,
+                ["index"] = index,
+                ["values"] = values,
+                ["aggregate_function"] = names.Polars,
+                ["sort_columns"] = true,
+            });
+            using var sort = wide.GetAttr("sort");
+            using var result = sort.Call(index);
+            return FromPyObject(result);
+        }
+    }
+
+    /// <summary>
+    /// Turns columns into rows (pandas <c>melt</c>, Polars <c>unpivot</c>): each value of
+    /// <paramref name="valueColumns"/> becomes a row holding the <paramref name="idColumns"/>,
+    /// the column's name and the value, column by column.
+    /// </summary>
+    /// <param name="idColumns">Columns kept on every row.</param>
+    /// <param name="valueColumns">Columns to turn into rows, or <see langword="null"/> for every other column.</param>
+    /// <param name="variableName">Name of the column holding the original column names.</param>
+    /// <param name="valueName">Name of the column holding the values.</param>
+    public DataFrame Melt(
+        IReadOnlyList<string> idColumns,
+        IReadOnlyList<string>? valueColumns = null,
+        string variableName = "variable",
+        string valueName = "value")
+    {
+        ArgumentNullException.ThrowIfNull(idColumns);
+        ArgumentException.ThrowIfNullOrWhiteSpace(variableName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(valueName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var ids = idColumns.ToArray();
+        var vars = valueColumns?.ToArray();
+        using var result = IsPandas()
+            ? CallMethod("melt", new Dictionary<string, object?>
+            {
+                ["id_vars"] = ids,
+                ["value_vars"] = vars,
+                ["var_name"] = variableName,
+                ["value_name"] = valueName,
+            })
+            : CallMethod("unpivot", new Dictionary<string, object?>
+            {
+                ["index"] = ids,
+                ["on"] = vars,
+                ["variable_name"] = variableName,
+                ["value_name"] = valueName,
+            });
+        return FromPyObject(result);
+    }
+
+    private PyObject CallMethod(string name, Dictionary<string, object?> kwargs)
+    {
+        using var fn = _obj.GetAttr(name);
+        return fn.Call([], kwargs);
+    }
+
     /// <summary>
     /// Returns a new DataFrame without the rows that have a null in any of
     /// <paramref name="subset"/>, or in any column when none are given
