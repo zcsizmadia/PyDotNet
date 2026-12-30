@@ -174,6 +174,15 @@ public sealed unsafe class DLPackTensor : IDisposable
                 "AsSpan<T>() requires a contiguous tensor. Non-contiguous layouts are not supported.");
         }
 
+        // A T of another size would make the span cover more (or less) memory than the
+        // tensor owns: reading a float32 tensor as double read past its end.
+        if (sizeof(T) * 8 != DataTypeBits * DataTypeLanes)
+        {
+            throw new InvalidOperationException(
+                $"AsSpan<{typeof(T).Name}>() needs a {sizeof(T) * 8}-bit element type, but the tensor's elements are "
+                + $"{DataTypeBits * DataTypeLanes}-bit ({DataType}). Convert the tensor first, or read it as a {DataTypeBits * DataTypeLanes}-bit type.");
+        }
+
         return new Span<T>((void*)DataPointer, (int)ElementCount);
     }
 
@@ -543,6 +552,7 @@ public sealed unsafe class DLPackTensor : IDisposable
         if (typeof(T) == typeof(uint))   { return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned,      Bits = 32, Lanes = 1 }; }
         if (typeof(T) == typeof(long))   { return new DLDataType { Code = (byte)DLDataTypeCode.SInt,          Bits = 64, Lanes = 1 }; }
         if (typeof(T) == typeof(ulong))  { return new DLDataType { Code = (byte)DLDataTypeCode.Unsigned,      Bits = 64, Lanes = 1 }; }
+        if (typeof(T) == typeof(Half))   { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 16, Lanes = 1 }; }
         if (typeof(T) == typeof(float))  { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 32, Lanes = 1 }; }
         if (typeof(T) == typeof(double)) { return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 64, Lanes = 1 }; }
 
@@ -584,6 +594,7 @@ public sealed unsafe class DLPackTensor : IDisposable
         (DLDataTypeCode)dt.Code switch
         {
             DLDataTypeCode.FloatingPoint when dt.Bits == 16 => TensorDataType.Float16,
+            DLDataTypeCode.Bfloat when dt.Bits == 16 => TensorDataType.BFloat16,
             DLDataTypeCode.FloatingPoint when dt.Bits == 32 => TensorDataType.Float32,
             DLDataTypeCode.FloatingPoint when dt.Bits == 64 => TensorDataType.Float64,
             DLDataTypeCode.SInt when dt.Bits == 8 => TensorDataType.Int8,

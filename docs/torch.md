@@ -272,7 +272,8 @@ All factory methods are `static` and return a new owned tensor.
 
 | Value | `torch` dtype |
 |-------|---------------|
-| `Float16` | `torch.float16` |
+| `Float16` | `torch.float16`; read and write it as `System.Half` in `FromArray`, `ToArray` and `Item`. |
+| `BFloat16` | `torch.bfloat16`. .NET has no bfloat16 type, so convert with `ToDtype(TensorDataType.Float32)` to read the values. |
 | `Float32` | `torch.float32` |
 | `Float64` | `torch.float64` |
 | `Int8` | `torch.int8` |
@@ -286,7 +287,10 @@ All factory methods are `static` and return a new owned tensor.
 | `Bool` | `torch.bool` |
 | `Complex64` | `torch.complex64` |
 | `Complex128` | `torch.complex128` |
-| `Unknown` | anything else, `torch.bfloat16` included |
+| `Unknown` | anything else |
+
+`ToArray<T>` and span access check that `T` is as wide as the tensor's elements, and throw
+`InvalidOperationException` otherwise: read a float32 tensor as `float`, not `double`.
 
 ### `TensorDevice`
 

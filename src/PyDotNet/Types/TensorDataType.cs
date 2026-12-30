@@ -41,5 +41,10 @@ public enum TensorDataType
     Complex64,
     /// <summary>128-bit complex number (two 64-bit floats).</summary>
     Complex128,
+    /// <summary>
+    /// 16-bit brain floating point (bfloat16): float32's exponent range with 8 bits of precision.
+    /// .NET has no matching type; convert to <see cref="Float32"/> to read the values.
+    /// </summary>
+    BFloat16,
 }
 #pragma warning restore CA1720

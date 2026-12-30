@@ -237,6 +237,7 @@ public class PyTensor : PyObject
         name switch
         {
             "float16" or "half" => TensorDataType.Float16,
+            "bfloat16" => TensorDataType.BFloat16,
             "float32" or "float" => TensorDataType.Float32,
             "float64" or "double" => TensorDataType.Float64,
             "int8" => TensorDataType.Int8,
