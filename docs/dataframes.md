@@ -204,14 +204,14 @@ Disposed automatically when the enclosing `foreach` loop advances or completes.
 | `GetDictionaryValues(name)` | The distinct values of a string `Dictionary` column (a categorical), in code order. |
 
 The four temporal readers return `default` for a null entry. `GetNullableColumn<T>` with
-`DateTime`, `DateOnly`, `TimeOnly` or `TimeSpan` keeps it null.
+`DateTime`, `DateOnly`, `TimeOnly` or `TimeSpan` keeps it null. Nanosecond values round down
+to .NET's 100 ns tick, and a timestamp outside `DateTime`'s years 1 to 9999 throws.
 
 A categorical column (a Polars `Categorical` or `Enum`, a pandas `category`) arrives
 dictionary-encoded: each row holds an integer code into a set of distinct values.
 `GetStringColumn` and `GetNullableStringColumn` decode it to the row values,
 `GetDictionaryValues` returns the distinct values, and `GetColumn<T>` reads the codes
-themselves, zero-copy, as their integer type (`uint` for a Polars categorical). Nanosecond values round down
-to .NET's 100 ns tick, and a timestamp outside `DateTime`'s years 1 to 9999 throws.
+themselves, zero-copy, as their integer type (`uint` for a Polars categorical).
 
 `GetColumn<T>` is zero-copy and ignores nulls: their slots hold unspecified values. Use
 `GetValidity` beside it, or `GetNullableColumn<T>`, which copies, when a column can hold nulls.
