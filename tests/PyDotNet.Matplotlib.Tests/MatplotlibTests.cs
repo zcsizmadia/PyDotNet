@@ -289,32 +289,47 @@ public sealed class MatplotlibTests
     }
 
     [Test]
-    public async Task Dispose_ClosesTheFigure()
+    public async Task Figures_AreNotRegisteredWithPyplot()
     {
-        // pyplot's figure manager used to keep every figure for the life of the process.
+        // pyplot's figure manager used to keep every figure for the life of the process,
+        // and its numbering raced between threads.
         var before = OpenFigures();
-        for (var i = 0; i < 25; i++)
-        {
-            using var fig = _plt!.Figure();
-            fig.Axes.Plot(X3, Y3);
-        }
+        using var fig = _plt!.Figure();
+        var (grid, axes) = _plt.Subplots(2, 2);
 
         await Assert.That(OpenFigures()).IsEqualTo(before);
-    }
 
-    [Test]
-    public async Task Dispose_ClosesASubplotsFigure()
-    {
-        var before = OpenFigures();
-        var (fig, axes) = _plt!.Subplots(2, 2);
         foreach (var ax in axes)
         {
             ax.Dispose();
         }
 
-        await Assert.That(OpenFigures()).IsEqualTo(before + 1);
-        fig.Dispose();
-        await Assert.That(OpenFigures()).IsEqualTo(before);
+        grid.Dispose();
+    }
+
+    [Test]
+    public async Task Figures_CreatedConcurrently_AreDistinct()
+    {
+        // Through pyplot, two threads could be given the same figure number, and so the
+        // same figure, each adding its axes to it. Switching threads often widens the window.
+        using var previous = _interp!.Evaluate("__import__('sys').getswitchinterval()");
+        _interp.Execute("import sys; sys.setswitchinterval(1e-6)");
+        int[] counts;
+        try
+        {
+            counts = await Task.WhenAll(Enumerable.Range(0, 64).Select(_ => Task.Run(() =>
+            {
+                using var fig = _plt!.Figure(widthInches: 2, heightInches: 2);
+                using var axes = fig.AsPyObject().GetAttr("axes");
+                return (int)axes.Length;
+            })));
+        }
+        finally
+        {
+            _interp.Execute($"import sys; sys.setswitchinterval({previous.As<double>().ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+        }
+
+        await Assert.That(counts.All(c => c == 1)).IsTrue();
     }
 
     [Test]

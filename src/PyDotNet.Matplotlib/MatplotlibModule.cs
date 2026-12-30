@@ -39,26 +39,31 @@ namespace PyDotNet.Matplotlib;
 public sealed class MatplotlibModule : IDisposable
 {
     private readonly PyModule _matplotlib;
-    private readonly PyModule _pyplot;
+    private readonly PyModule _figure;
     private bool _disposed;
 
-    private MatplotlibModule(PyModule matplotlib, PyModule pyplot)
+    private MatplotlibModule(PyModule matplotlib, PyModule figure)
     {
         _matplotlib = matplotlib;
-        _pyplot = pyplot;
+        _figure = figure;
     }
 
     /// <summary>
-    /// Imports <c>matplotlib</c> (with the <c>Agg</c> backend) and <c>matplotlib.pyplot</c>
+    /// Imports <c>matplotlib</c> (with the <c>Agg</c> backend) and <c>matplotlib.figure</c>
     /// via <paramref name="interpreter"/> and returns a new <see cref="MatplotlibModule"/>.
     /// </summary>
+    /// <remarks>
+    /// Figures are created as <c>matplotlib.figure.Figure</c> objects, not through
+    /// <c>pyplot</c>. Pyplot keeps a global registry of figures and numbers new ones without
+    /// a lock, so two threads creating figures at once could be handed the same figure.
+    /// </remarks>
     /// <param name="interpreter">A live interpreter created with <see cref="PyRuntime.CreateInterpreter"/>.</param>
     /// <exception cref="PyInteropException">Thrown when <c>matplotlib</c> is not installed.</exception>
     public static MatplotlibModule Import(PyInterpreter interpreter)
     {
         ArgumentNullException.ThrowIfNull(interpreter);
 
-        // Switch to Agg before importing pyplot so there is no attempt to connect
+        // Switch to Agg before anything imports pyplot so there is no attempt to connect
         // to a display server. Calling use() after pyplot is already imported raises
         // a warning and has no effect, so we guard with a check.
         interpreter.Execute("""
@@ -68,8 +73,8 @@ public sealed class MatplotlibModule : IDisposable
             """);
 
         var matplotlib = interpreter.ImportModule("matplotlib");
-        var pyplot = interpreter.ImportModule("matplotlib.pyplot");
-        return new MatplotlibModule(matplotlib, pyplot);
+        var figure = interpreter.ImportModule("matplotlib.figure");
+        return new MatplotlibModule(matplotlib, figure);
     }
 
     // ── Figure factory ────────────────────────────────────────────────────
@@ -84,37 +89,19 @@ public sealed class MatplotlibModule : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        // fig, ax = plt.subplots(figsize=(w, h), dpi=dpi)
-        // The C# ValueTuple is converted to a Python tuple by TypeConverter (ITuple handler).
-        using var result = _pyplot.Call(
-            "subplots",
-            [],
-            new Dictionary<string, object?> { ["figsize"] = (widthInches, heightInches), ["dpi"] = dpi });
-
-        using var gil = new GilScope();
-
-        // result is a (Figure, Axes) tuple -- PyTuple_GetItem returns borrowed refs.
-        var figHandle = NativeMethods.PyTuple_GetItem(result.Handle, 0);
-        var axHandle  = NativeMethods.PyTuple_GetItem(result.Handle, 1);
-
-        if (figHandle == IntPtr.Zero)
+        var fig = NewFigure(widthInches, heightInches, dpi);
+        try
         {
-            PythonException.ThrowIfPythonErrorOccurred();
+            using var subplots = fig.GetAttr("subplots");
+            var ax = subplots.Call();
+            var pins = new PinnedBuffers();
+            return new Figure(fig, new Axes(ax, pins), pins);
         }
-
-        if (axHandle == IntPtr.Zero)
+        catch
         {
-            PythonException.ThrowIfPythonErrorOccurred();
+            fig.Dispose();
+            throw;
         }
-
-        // Promote borrowed refs to owned refs before the tuple is released.
-        NativeMethods.Py_IncRef(figHandle);
-        NativeMethods.Py_IncRef(axHandle);
-
-        var figObj = PyObject.FromNewReference(figHandle);
-        var axObj  = PyObject.FromNewReference(axHandle);
-        var pins = new PinnedBuffers();
-        return new Figure(figObj, new Axes(axObj, pins), pins);
     }
 
     /// <summary>
@@ -138,51 +125,55 @@ public sealed class MatplotlibModule : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(cols, 1);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        // squeeze=False guarantees axes is always a 2-D ndarray regardless of shape.
-        using var result = _pyplot.Call(
-            "subplots",
-            [(object?)rows, (object?)cols],
-            new Dictionary<string, object?> { ["figsize"] = (widthInches, heightInches), ["dpi"] = dpi, ["squeeze"] = false });
-
-        using var gil = new GilScope();
-
-        var figHandle  = NativeMethods.PyTuple_GetItem(result.Handle, 0);
-        var axesHandle = NativeMethods.PyTuple_GetItem(result.Handle, 1);
-
-        if (figHandle == IntPtr.Zero || axesHandle == IntPtr.Zero)
+        var fig = NewFigure(widthInches, heightInches, dpi);
+        try
         {
-            PythonException.ThrowIfPythonErrorOccurred();
-        }
+            // squeeze=False guarantees axes is always a 2-D ndarray regardless of shape.
+            using var subplots = fig.GetAttr("subplots");
+            using var axes = subplots.Call([rows, cols], new Dictionary<string, object?> { ["squeeze"] = false });
 
-        NativeMethods.Py_IncRef(figHandle);
-        var figObj = PyObject.FromNewReference(figHandle);
+            using var gil = new GilScope();
 
-        // Build the C# Axes[rows, cols] grid by indexing into the numpy 2-D array.
-        var pins = new PinnedBuffers();
-        var axesGrid = new Axes[rows, cols];
-        for (int r = 0; r < rows; r++)
-        {
-            // axes[r] → 1-D row array (borrowed ref from numpy row)
-            var rowHandle = NativeMethods.PySequence_GetItem(axesHandle, r);
-            if (rowHandle == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
-            try
+            // Build the C# Axes[rows, cols] grid by indexing into the numpy 2-D array.
+            var pins = new PinnedBuffers();
+            var axesGrid = new Axes[rows, cols];
+            for (int r = 0; r < rows; r++)
             {
-                for (int c = 0; c < cols; c++)
+                var rowHandle = NativeMethods.PySequence_GetItem(axes.Handle, r);
+                if (rowHandle == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
+                try
                 {
-                    var axHandle = NativeMethods.PySequence_GetItem(rowHandle, c);
-                    if (axHandle == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
-                    axesGrid[r, c] = new Axes(PyObject.FromNewReference(axHandle), pins);
+                    for (int c = 0; c < cols; c++)
+                    {
+                        var axHandle = NativeMethods.PySequence_GetItem(rowHandle, c);
+                        if (axHandle == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
+                        axesGrid[r, c] = new Axes(PyObject.FromNewReference(axHandle), pins);
+                    }
+                }
+                finally
+                {
+                    NativeMethods.Py_DecRef(rowHandle);
                 }
             }
-            finally
-            {
-                NativeMethods.Py_DecRef(rowHandle);
-            }
-        }
 
-        // Figure gets axes[0,0] as its primary Axes, but does NOT own the grid (ownsAxes=false).
-        return (new Figure(figObj, axesGrid[0, 0], pins, ownsAxes: false), axesGrid);
+            // Figure gets axes[0,0] as its primary Axes, but does NOT own the grid (ownsAxes=false).
+            return (new Figure(fig, axesGrid[0, 0], pins, ownsAxes: false), axesGrid);
+        }
+        catch
+        {
+            fig.Dispose();
+            throw;
+        }
     }
+
+    /// <summary><c>matplotlib.figure.Figure(figsize=(w, h), dpi=dpi)</c>, outside pyplot's registry.</summary>
+    private PyObject NewFigure(double widthInches, double heightInches, int dpi) =>
+
+        // The C# ValueTuple is converted to a Python tuple by TypeConverter (ITuple handler).
+        _figure.Call(
+            "Figure",
+            [],
+            new Dictionary<string, object?> { ["figsize"] = (widthInches, heightInches), ["dpi"] = dpi });
 
     /// <inheritdoc/>
     public void Dispose()
@@ -193,7 +184,7 @@ public sealed class MatplotlibModule : IDisposable
         }
 
         _disposed = true;
-        _pyplot.Dispose();
+        _figure.Dispose();
         _matplotlib.Dispose();
     }
 }

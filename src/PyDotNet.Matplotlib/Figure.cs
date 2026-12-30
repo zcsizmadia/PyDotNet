@@ -408,65 +408,9 @@ public sealed class Figure : IDisposable
             Axes.Dispose();
         }
 
-        ClosePyplotFigure();
         _fig.Dispose();
 
         // Last: the figure, which might still view this memory, is gone.
         _pins.Dispose();
-    }
-
-    // plt.subplots registers the figure with pyplot's figure manager, which holds it until
-    // plt.close: without this every figure stayed alive for the life of the process.
-    private void ClosePyplotFigure()
-    {
-        if (!PyDotNet.Runtime.PyRuntime.IsInitialized)
-        {
-            return;
-        }
-
-        using var gil = new GilScope();
-        var pyplot = NativeMethods.PyImport_ImportModule("matplotlib.pyplot");
-        if (pyplot == IntPtr.Zero)
-        {
-            NativeMethods.PyErr_Clear();
-            return;
-        }
-
-        try
-        {
-            var close = NativeMethods.PyObject_GetAttrString(pyplot, "close");
-            if (close == IntPtr.Zero)
-            {
-                NativeMethods.PyErr_Clear();
-                return;
-            }
-
-            try
-            {
-                var args = NativeMethods.PyTuple_New(1);
-                NativeMethods.Py_IncRef(_fig.Handle);
-                _ = NativeMethods.PyTuple_SetItem(args, 0, _fig.Handle); // steals the reference
-                var result = NativeMethods.PyObject_CallObject(close, args);
-                NativeMethods.Py_DecRef(args);
-
-                // Dispose must not throw; a figure that can't be closed is only a leak.
-                if (result == IntPtr.Zero)
-                {
-                    NativeMethods.PyErr_Clear();
-                }
-                else
-                {
-                    NativeMethods.Py_DecRef(result);
-                }
-            }
-            finally
-            {
-                NativeMethods.Py_DecRef(close);
-            }
-        }
-        finally
-        {
-            NativeMethods.Py_DecRef(pyplot);
-        }
     }
 }
