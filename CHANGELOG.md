@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Hosting: `PyBackgroundService`.** Runs an `async def` function for the life of the host;
+  stopping the host cancels it and waits for its cleanup. Register it with
+  `AddPyBackgroundService(module, function)`, or derive from it to pass arguments. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
+
 - **Torch: safetensors.** `TorchModel.LoadSafetensors(path, strict)` loads a `.safetensors`
   file into a module, restoring tied weights, and `TorchSafetensors.Load` / `Save` read and
   write named tensors, with header metadata. Both need the `safetensors` package.
@@ -243,6 +247,15 @@ previously published version, and the build fails on an unintended breaking API 
   ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
 
 ### Fixed
+
+- **A cancelled async call completed before the coroutine had finished.** Cancelling the token
+  of `CallAsync` / `EvaluateAsync` completed the .NET task at once, while the coroutine's
+  `except CancelledError` and `finally` blocks were still running, and shutdown didn't wait for
+  them either, contrary to the docs. Each call now runs as an asyncio task, and its .NET task
+  completes when the coroutine has finished. Shutdown gives cancelled coroutines five seconds to
+  clean up and then abandons them, so a coroutine that ignores cancellation can't hang it. An
+  operation cancelled by shutdown now completes cancelled rather than with a `PythonException`
+  for `CancelledError`. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
 
 - **`ArrowExport` sent a `null` string as `""`.** A `null` entry in a `string[]` column now
   exports as an Arrow null. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))

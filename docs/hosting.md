@@ -166,6 +166,48 @@ builder.Services.AddPyDotNet(o => o.AsyncShutdownTimeout = TimeSpan.FromSeconds(
 
 See [Production async hosting](async-hosting.md) for what the drain actually waits on.
 
+## Background coroutines
+
+`PyBackgroundService` runs an `async def` function for the life of the host, as a
+`BackgroundService`:
+
+```csharp
+builder.Services.AddPyDotNet(o => o.AdditionalSysPaths.Add("python"));
+builder.Services.AddPyBackgroundService("app.worker", "consume_queue");
+```
+
+```python
+# python/app/worker.py
+async def consume_queue():
+    async with connect() as queue:      # cleaned up when the host stops
+        async for message in queue:
+            await handle(message)
+```
+
+- **Stopping.** When the host stops, the coroutine's task is cancelled: `CancelledError` is
+  raised at its current `await`, and the service stops once the coroutine has finished, after
+  its `except CancelledError` and `finally` blocks. That has to fit in the host's
+  `ShutdownTimeout`.
+- **Returning.** If the coroutine returns, its service stops and the host carries on.
+- **Raising.** An exception goes to the host's `BackgroundServiceExceptionBehavior`, which by
+  default logs it and stops the host.
+- **Order.** Register it after `AddPyDotNet`. The host starts services in order, so the runtime
+  is up first, and stops them in reverse, so the coroutine is cancelled before the runtime
+  drains.
+
+Each `AddPyBackgroundService` call adds a service, so several coroutines can run side by side.
+To pass arguments, derive from it:
+
+```csharp
+public sealed class Consumer(IOptions<QueueOptions> options, ILogger<Consumer> logger)
+    : PyBackgroundService("app.worker", "consume_queue", logger)
+{
+    protected override object?[] GetArguments() => [options.Value.QueueName];
+}
+
+builder.Services.AddHostedService<Consumer>();
+```
+
 ## Python logging
 
 Python libraries log through the `logging` module, which in a host goes to stderr

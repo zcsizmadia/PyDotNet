@@ -170,8 +170,64 @@ public sealed class RuntimeLifecycleTests
         await Assert.That(PyRuntime.State).IsEqualTo(PyRuntimeState.Stopped);
     }
 
+    [Test]
+    public async Task Shutdown_PastTheTimeout_CancelsAndWaitsForTheCleanup()
+    {
+        InitializeOrSkip(asyncShutdownTimeout: TimeSpan.FromMilliseconds(100));
+        var marker = Path.Combine(Path.GetTempPath(), $"pdn-cleanup-{Guid.NewGuid():N}");
+        using var interpreter = PyRuntime.CreateInterpreter();
+        interpreter.Execute($$"""
+            import asyncio, pathlib
+            async def _long_running():
+                try:
+                    await asyncio.sleep(60)
+                finally:
+                    await asyncio.sleep(0.1)
+                    pathlib.Path(r"{{marker}}").touch()
+            """);
+        using var module = interpreter.ImportModule("__main__");
+        using var function = module.GetFunction("_long_running");
 
-    private static void InitializeOrSkip(int maximumAsyncOperations = 256)
+        var operation = function.CallAsync();
+        await Task.Delay(100);
+        await Task.Run(PyRuntime.Shutdown);
+
+        // Shutdown cancelled the coroutine after the timeout and waited for its finally
+        // block, including the await in it, before closing the loop.
+        await Assert.That(async () => await operation).Throws<OperationCanceledException>();
+        await Assert.That(File.Exists(marker)).IsTrue();
+        File.Delete(marker);
+    }
+
+    [Test]
+    public async Task Shutdown_AbandonsACoroutineThatIgnoresCancellation()
+    {
+        InitializeOrSkip(asyncShutdownTimeout: TimeSpan.FromMilliseconds(100));
+        using var interpreter = PyRuntime.CreateInterpreter();
+        interpreter.Execute("""
+            import asyncio
+            async def _stubborn():
+                while True:
+                    try:
+                        await asyncio.sleep(60)
+                    except asyncio.CancelledError:
+                        pass
+            """);
+        using var module = interpreter.ImportModule("__main__");
+        using var function = module.GetFunction("_stubborn");
+
+        var operation = function.CallAsync();
+        await Task.Delay(100);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Run(PyRuntime.Shutdown);
+
+        // The timeout plus the five-second cancellation grace, not forever.
+        await Assert.That(stopwatch.Elapsed).IsLessThan(TimeSpan.FromSeconds(20));
+        await Assert.That(async () => await operation).Throws<OperationCanceledException>();
+        await Assert.That(PyRuntime.State).IsEqualTo(PyRuntimeState.Stopped);
+    }
+
+    private static void InitializeOrSkip(int maximumAsyncOperations = 256, TimeSpan? asyncShutdownTimeout = null)
     {
         if (!PythonLibraryLocator.IsAvailable)
         {
@@ -182,6 +238,7 @@ public sealed class RuntimeLifecycleTests
         {
             ReleaseGilAfterInit = true,
             MaximumConcurrentAsyncOperations = maximumAsyncOperations,
+            AsyncShutdownTimeout = asyncShutdownTimeout ?? TimeSpan.FromSeconds(30),
         });
     }
 }

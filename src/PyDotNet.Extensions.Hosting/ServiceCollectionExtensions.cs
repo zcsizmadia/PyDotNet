@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using PyDotNet.Runtime;
@@ -106,6 +107,37 @@ public static class ServiceCollectionExtensions
         _ = services.Configure<PyDotNetOptions>(section);
 
         return services.AddPyDotNetCore();
+    }
+
+    /// <summary>
+    /// Runs the coroutine function <c><paramref name="moduleName"/>.<paramref name="functionName"/>()</c>
+    /// for the life of the host, as a <see cref="PyBackgroundService"/>. Call it after
+    /// <c>AddPyDotNet</c>.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="moduleName">The module to import, such as <c>app.worker</c>.</param>
+    /// <param name="functionName">The <c>async def</c> function in it to run.</param>
+    /// <returns>The same collection, for chaining.</returns>
+    /// <remarks>
+    /// Each call adds a service, so several coroutines can run side by side. To pass
+    /// arguments, derive from <see cref="PyBackgroundService"/> and register that with
+    /// <c>AddHostedService</c>.
+    /// </remarks>
+    public static IServiceCollection AddPyBackgroundService(
+        this IServiceCollection services,
+        string moduleName,
+        string functionName)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(functionName);
+
+        // AddSingleton rather than AddHostedService: AddHostedService de-duplicates by
+        // implementation type, which would keep only the first of several coroutines.
+        return services.AddSingleton<IHostedService>(provider => new PyBackgroundService(
+            moduleName,
+            functionName,
+            provider.GetService<ILoggerFactory>()?.CreateLogger<PyBackgroundService>()));
     }
 
     private static IServiceCollection AddPyDotNetCore(this IServiceCollection services)
