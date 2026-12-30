@@ -18,6 +18,9 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: `TorchBatcher`.** Collects single-example `InferAsync` requests from concurrent callers
+  into batches, up to a size or a delay, runs each batch in one forward pass, and hands each
+  caller its row. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
 - **Arrow: `PyArrowBridge` for embedding.** Reads any Python object with `__arrow_c_stream__`
   (pyarrow, Polars, pandas) as an Apache.Arrow `IArrowArrayStream` or `RecordBatch`, and hands
   Apache.Arrow data back to Python, without copying. `DataFrame.AsPyObject()` connects it to
