@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using PyDotNet.DataFrames.Internal;
@@ -226,10 +227,11 @@ public sealed unsafe class RecordBatch : IDisposable
     public T?[] GetNullableColumn<T>(string name)
         where T : unmanaged
     {
-        if (typeof(T) == typeof(DateTime)) { return (T?[])(object)ReadTimestamps(name); }
-        if (typeof(T) == typeof(DateOnly)) { return (T?[])(object)ReadDates(name); }
-        if (typeof(T) == typeof(TimeOnly)) { return (T?[])(object)ReadTimes(name); }
-        if (typeof(T) == typeof(TimeSpan)) { return (T?[])(object)ReadDurations(name); }
+        // Each branch has checked T, so Unsafe.As reinterprets an array as its own type.
+        if (typeof(T) == typeof(DateTime)) { return Unsafe.As<T?[]>(ReadTimestamps(name)); }
+        if (typeof(T) == typeof(DateOnly)) { return Unsafe.As<T?[]>(ReadDates(name)); }
+        if (typeof(T) == typeof(TimeOnly)) { return Unsafe.As<T?[]>(ReadTimes(name)); }
+        if (typeof(T) == typeof(TimeSpan)) { return Unsafe.As<T?[]>(ReadDurations(name)); }
 
         if (typeof(T) == typeof(bool))
         {
@@ -243,7 +245,8 @@ public sealed unsafe class RecordBatch : IDisposable
                 flags[i] = IsNull(validity, index) ? null : IsSet(bits, index);
             }
 
-            return (T?[])(object)flags;
+            // T is bool here, so this reinterprets the array as its own type.
+            return Unsafe.As<T?[]>(flags);
         }
 
         var values = GetColumn<T>(name);

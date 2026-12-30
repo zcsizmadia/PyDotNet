@@ -34,7 +34,16 @@ previously published version, and the build fails on an unintended breaking API 
   `GetValidity`, `GetNullableColumn<T>` (`long?[]`, `double?[]`, and `bool?[]` for boolean
   columns), `GetBooleanColumn`, which unpacks the bit-packed layout, and
   `GetNullableStringColumn`, which keeps nulls apart from empty strings. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+- **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
+  `Melt(idColumns, valueColumns, variableName, valueName)` return the same flat frame on pandas
+  and Polars: an explicit aggregate (`first` by default), new columns named by their value as
+  text and sorted, rows sorted by the index, and nulls for missing combinations. ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
 
+- **Torch: `FromMemory` and `CopyTo`.** `PyTorchTensor.FromMemory<T>(interp, Memory<T>, shape)`
+  lays a tensor over any .NET memory without copying, and `CopyTo<T>(Span<T>)` copies a tensor
+  into memory you own, from a GPU tensor, a strided view or a grad-tracking tensor. `FromArray`
+  now goes through the same core DLPack export, replacing Torch's own copy of the capsule
+  code. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **DataFrames: CSV options, NDJSON and Arrow IPC.** `ReadCsv(path, CsvReadOptions)` on both
   modules takes a separator, header flag, column subset, row limit and column types, with the
   same meaning on pandas and Polars. `ReadNdjson`/`ReadIpc` on both modules and
