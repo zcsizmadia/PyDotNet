@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **`DataFrame.ToRecords<T>()`.** Reads a frame into a `List<T>` of records, classes or
+  structs, matching columns to constructor parameters and properties by name (`first_name`
+  fills `FirstName`). Nulls read into nullable members; integers convert checked, strings and
+  categoricals read into enums, and the temporal types into their .NET counterparts. A type
+  mismatch is reported before any data is read. ([#204](https://github.com/zcsizmadia/PyDotNet/issues/204))
+
 - **DataFrames: categorical (dictionary-encoded) columns in Arrow batches.** They report
   `ColumnDType.Dictionary`, with `ColumnInfo.ValueType` for the values' type, instead of their
   codes' integer type. `GetStringColumn` and `GetNullableStringColumn` decode string

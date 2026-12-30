@@ -138,6 +138,7 @@ PyRuntime.Shutdown();
 | `ToParquet(string path)` | Writes the DataFrame to a Parquet file. |
 | `ToJson(string path)` | Writes the DataFrame as a JSON array of row objects. |
 | `ToArrowBatches()` | Returns an `ArrowBatchReader` over the Arrow C stream. |
+| `ToRecords<T>()` | Reads every row into a `T`, through the Arrow batches. See [Typed rows](#typed-rows). |
 | `DataFrame.FromPyObject(obj)` | Wraps an existing `PyObject` as a `DataFrame`. |
 | `DataFrame.IsDataFrame(obj)` | Heuristic check for `columns` + `shape` attributes. |
 
@@ -401,6 +402,45 @@ using var orders = pl.ReadCsv("orders.csv", new CsvReadOptions
     ColumnTypes = new Dictionary<string, string> { ["amount"] = "float64" },
 });
 ```
+
+## Typed rows
+
+`ToRecords<T>()` reads a frame into a `List<T>`, matching columns to constructor parameters
+and properties by name:
+
+```csharp
+public sealed record Person(long Id, string? FirstName, double? Score);
+
+using var df = pl.ReadCsv("people.csv");          // id, first_name, score, ...
+List<Person> people = df.ToRecords<Person>();
+```
+
+- **Which members.** The public constructor with the most parameters that all match a column
+  is called; a struct with none uses its default constructor. Then each settable or `init`
+  property that matches a column, and wasn't a constructor parameter, is set. Columns that
+  match nothing are ignored, and so are properties that match no column.
+- **Matching names.** A member matches the column of the same name, or failing that the one
+  column whose name is the same ignoring case and underscores: `first_name` fills `FirstName`.
+  Two columns matching one member is an error.
+- **Nulls.** A null reads as `null` into a nullable member (`int?`, `DateTime?`, `string`), and
+  throws, naming the row, for a non-nullable value type.
+- **Conversions.** The column's type must suit the member's, and a mismatch is reported before
+  any data is read:
+
+| Column | Member |
+|---|---|
+| any integer | any numeric type, checked: a value that doesn't fit throws `OverflowException`; or an enum |
+| float32, float64 | `float`, `double`, `decimal` (not an integer type, which would truncate) |
+| bool | `bool` |
+| string, categorical | `string`, or an enum by name, ignoring case |
+| timestamp | `DateTime`; `DateTimeOffset` when the column has a time zone |
+| date | `DateOnly`, `DateTime` |
+| time | `TimeOnly`, `TimeSpan` |
+| duration | `TimeSpan` |
+
+The columns are read a batch at a time through the typed `RecordBatch` readers, without
+boxing. Building each object uses reflection, annotated so it stays trim-safe, and boxes the
+values on their way into the constructor and setters.
 
 ## Lazy queries (Polars)
 
