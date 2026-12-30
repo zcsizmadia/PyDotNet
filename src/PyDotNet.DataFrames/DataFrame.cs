@@ -1,3 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
+
+using PyDotNet.DataFrames.Internal;
 using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Runtime;
@@ -197,6 +200,66 @@ public sealed class DataFrame : IDisposable
         }
 
         return ArrowBatchReader.Create(stream, streamHandle);
+    }
+
+    /// <summary>
+    /// Reads every row into an instance of <typeparamref name="T"/>, through the Arrow
+    /// batch reader.
+    /// </summary>
+    /// <typeparam name="T">
+    /// A class, record or struct. Its public constructor with the most parameters that all
+    /// match a column is called (a struct with none uses its default constructor), and then
+    /// each settable or <see langword="init"/> property that matches a column and wasn't set
+    /// by the constructor. Columns that match nothing are ignored.
+    /// </typeparam>
+    /// <returns>The rows, in order.</returns>
+    /// <remarks>
+    /// <para>
+    /// A member matches the column of the same name, or failing that the single column whose
+    /// name is the same ignoring case and underscores, so <c>first_name</c> fills
+    /// <c>FirstName</c>.
+    /// </para>
+    /// <para>
+    /// Conversions:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>An integer column reads into any numeric member, checked: a value
+    /// that doesn't fit throws <see cref="OverflowException"/>.</description></item>
+    /// <item><description>A float column reads into <see langword="float"/>,
+    /// <see langword="double"/> or <see langword="decimal"/>, but not an integer member,
+    /// which would truncate.</description></item>
+    /// <item><description>Strings, including categorical columns, read into
+    /// <see langword="string"/>, or into an enum by name, ignoring case. An integer column
+    /// also reads into an enum.</description></item>
+    /// <item><description>A timestamp reads into <see cref="DateTime"/>, or into
+    /// <see cref="DateTimeOffset"/> when it has a time zone. A date reads into
+    /// <see cref="DateOnly"/> or <see cref="DateTime"/>; a time of day into
+    /// <see cref="TimeOnly"/> or <see cref="TimeSpan"/>; a duration into
+    /// <see cref="TimeSpan"/>.</description></item>
+    /// </list>
+    /// <para>
+    /// A null reads into a nullable member (<c>int?</c>, <c>DateTime?</c>, a
+    /// <see langword="string"/>) as <see langword="null"/>, and into a non-nullable value
+    /// type member throws <see cref="InvalidOperationException"/>, naming the row. A
+    /// mismatch between a column's type and its member's is reported before any data is read.
+    /// </para>
+    /// <para>
+    /// Columns are read without boxing. Building the objects uses reflection, which the
+    /// annotation on <typeparamref name="T"/> keeps trim-safe.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the frame doesn't support the Arrow C Stream interface, when no
+    /// constructor can be satisfied from the columns, when a column can't be read into its
+    /// member's type, or when a null meets a non-nullable member.
+    /// </exception>
+    /// <exception cref="OverflowException">
+    /// Thrown when an integer doesn't fit its member's type.
+    /// </exception>
+    public List<T> ToRecords<[DynamicallyAccessedMembers(RecordMapper.Members)] T>()
+    {
+        using var reader = ToArrowBatches();
+        return RecordMapper.Read<T>(reader);
     }
 
     // ── Mutating operations ───────────────────────────────────────────────
