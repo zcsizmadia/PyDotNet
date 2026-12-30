@@ -255,8 +255,17 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         }
         finally
         {
-            Array.ForEach(rows, row => row?.Dispose());
+            DisposeUnclaimed(rows);
             batch.ForEach(request => request.Release());
+        }
+    }
+
+    /// <summary>Disposes the rows no caller took.</summary>
+    private static void DisposeUnclaimed(PyTorchTensor?[] rows)
+    {
+        foreach (var row in rows)
+        {
+            row?.Dispose();
         }
     }
 
