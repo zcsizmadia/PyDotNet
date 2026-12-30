@@ -381,6 +381,67 @@ public sealed class NdArray : IDisposable
         return new NdArray(fn.Call(Array.Empty<object?>(), kwargs));
     }
 
+    /// <summary>
+    /// The sum along <paramref name="axis"/> (<c>sum(axis, keepdims)</c>); with
+    /// <paramref name="keepDims"/> the reduced axis stays as length 1, so the result broadcasts
+    /// against this array.
+    /// </summary>
+    public NdArray SumAxis(int axis, bool keepDims) => Reduce("sum", axis, keepDims);
+
+    /// <summary>The mean along <paramref name="axis"/>, optionally keeping it as length 1 (<c>mean(axis, keepdims)</c>).</summary>
+    public NdArray MeanAxis(int axis, bool keepDims) => Reduce("mean", axis, keepDims);
+
+    /// <summary>The variance along <paramref name="axis"/>, optionally keeping it as length 1 (<c>var(axis, keepdims)</c>).</summary>
+    public NdArray VarAxis(int axis, bool keepDims) => Reduce("var", axis, keepDims);
+
+    /// <summary>The standard deviation along <paramref name="axis"/>, optionally keeping it as length 1 (<c>std(axis, keepdims)</c>).</summary>
+    public NdArray StdAxis(int axis, bool keepDims) => Reduce("std", axis, keepDims);
+
+    /// <summary>The minimum along <paramref name="axis"/>, optionally keeping it as length 1 (<c>min(axis, keepdims)</c>).</summary>
+    public NdArray MinAxis(int axis, bool keepDims = false) => Reduce("min", axis, keepDims);
+
+    /// <summary>The maximum along <paramref name="axis"/>, optionally keeping it as length 1 (<c>max(axis, keepdims)</c>).</summary>
+    public NdArray MaxAxis(int axis, bool keepDims = false) => Reduce("max", axis, keepDims);
+
+    /// <summary>
+    /// The index of the minimum along <paramref name="axis"/> (<c>argmin(axis, keepdims)</c>), as
+    /// int64; the positions are within that axis, not flat.
+    /// </summary>
+    public NdArray ArgMinAxis(int axis, bool keepDims = false) => Reduce("argmin", axis, keepDims);
+
+    /// <summary>
+    /// The index of the maximum along <paramref name="axis"/> (<c>argmax(axis, keepdims)</c>), as
+    /// int64; the positions are within that axis, not flat.
+    /// </summary>
+    public NdArray ArgMaxAxis(int axis, bool keepDims = false) => Reduce("argmax", axis, keepDims);
+
+    /// <summary>The running sum along <paramref name="axis"/> (<c>cumsum(axis)</c>), the same shape as this array.</summary>
+    public NdArray CumsumAxis(int axis) => Reduce("cumsum", axis, keepDims: null);
+
+    /// <summary>The running product along <paramref name="axis"/> (<c>cumprod(axis)</c>), the same shape as this array.</summary>
+    public NdArray CumprodAxis(int axis) => Reduce("cumprod", axis, keepDims: null);
+
+    private NdArray Reduce(string method, int axis, bool? keepDims)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var kwargs = new Dictionary<string, object?> { ["axis"] = (long)axis };
+        if (keepDims is { } keep)
+        {
+            kwargs["keepdims"] = keep;
+        }
+
+        using var fn = _obj.GetAttr(method);
+        if (method is not ("argmin" or "argmax"))
+        {
+            return new NdArray(fn.Call([], kwargs));
+        }
+
+        // argmin/argmax return intp, which is int32 on some platforms; callers read int64.
+        using var indices = fn.Call([], kwargs);
+        using var astype = indices.GetAttr("astype");
+        return new NdArray(astype.Call("int64"));
+    }
+
     /// <summary>Returns the flat index of the minimum element.</summary>
     public long ArgMin()
     {

@@ -139,11 +139,15 @@ var means = await Task.WhenAll(a.MeanAsync(), b.MeanAsync(), c.MeanAsync());
 | `MatMul(NdArray)` | Matrix multiplication (`@`). |
 | `SumAxis(int) / MeanAxis(int)` | Reduce along one axis (returns `NdArray`). |
 | `VarAxis(int) / StdAxis(int)` | Variance / std deviation along one axis. |
+| `SumAxis / MeanAxis / VarAxis / StdAxis(int axis, bool keepDims)` | The same, keeping the reduced axis as length 1 so the result broadcasts back, as in `a - a.MeanAxis(1, keepDims: true)`. |
+| `MinAxis / MaxAxis(int axis, bool keepDims = false)` | Minimum / maximum along one axis. |
+| `ArgMinAxis / ArgMaxAxis(int axis, bool keepDims = false)` | Positions of the minimum / maximum within that axis, as int64. |
 | `Sum / Mean / Std / Var / Min / Max` | Scalar reducers. |
 | `ArgMin() / ArgMax()` | Flat index of minimum / maximum element. |
 | `ArgSort()` | Indices that would sort the array (last axis). |
 | `Sorted()` | Returns a sorted copy (does not mutate). |
 | `Cumsum() / Cumprod()` | Cumulative sum / product (flattened). |
+| `CumsumAxis(int) / CumprodAxis(int)` | Cumulative sum / product along one axis, keeping the shape. |
 | `Round(int decimals)` | Element-wise rounding. |
 | `Fill(double value)` | In-place fill with a constant. |
 | `SumAsync / MeanAsync / StdAsync / MinAsync / MaxAsync` | Async thread-pool reducers. |

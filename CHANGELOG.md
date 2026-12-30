@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **NumPy: more axis reductions.** `NdArray.MinAxis`, `MaxAxis`, `ArgMinAxis` and `ArgMaxAxis`
+  (int64 positions), `CumsumAxis` and `CumprodAxis`, and a `keepDims` option on them and on
+  `SumAxis`, `MeanAxis`, `VarAxis` and `StdAxis`. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
+
 - **DataFrames: Polars lazy queries.** `PolarsModule.ScanParquet`/`ScanCsv`/`ScanNdjson` and
   `DataFrame.Lazy()` return a `LazyFrame` with `Select`, `Filter` and `WithColumn` (SQL
   expressions), `GroupByAgg`, `Join`, `Sort`, `Limit` and `Explain`, run by `Collect` or
