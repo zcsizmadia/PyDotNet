@@ -204,12 +204,129 @@ internal sealed unsafe class ExportState
             return;
         }
 
+        if (BuildConvertedColumn(bag, column, values, element!))
+        {
+            return;
+        }
+
         // Numeric: validity plus a values buffer pointing straight at the pinned .NET
         // array. This is the case that costs nothing.
         var buffers = (void**)bag.Alloc((nuint)(sizeof(void*) * 2));
         buffers[0] = null;
         buffers[1] = _rowCount == 0 ? null : bag.Pin(values);
 
+        column->NBuffers = 2;
+        column->Buffers = buffers;
+    }
+
+    /// <summary>
+    /// Builds the columns that are copied and converted rather than pinned: nullable values,
+    /// which need a validity bitmap, and the temporal types, whose .NET layout isn't Arrow's.
+    /// Matches on the exact element type, as <see cref="ArrowFormat.For"/> does.
+    /// </summary>
+    private bool BuildConvertedColumn(BlockBag bag, ArrowArray* column, Array values, Type element)
+    {
+        if (element == typeof(sbyte?)) { FillNullable(bag, column, (sbyte?[])values, v => v); }
+        else if (element == typeof(byte?)) { FillNullable(bag, column, (byte?[])values, v => v); }
+        else if (element == typeof(short?)) { FillNullable(bag, column, (short?[])values, v => v); }
+        else if (element == typeof(ushort?)) { FillNullable(bag, column, (ushort?[])values, v => v); }
+        else if (element == typeof(int?)) { FillNullable(bag, column, (int?[])values, v => v); }
+        else if (element == typeof(uint?)) { FillNullable(bag, column, (uint?[])values, v => v); }
+        else if (element == typeof(long?)) { FillNullable(bag, column, (long?[])values, v => v); }
+        else if (element == typeof(ulong?)) { FillNullable(bag, column, (ulong?[])values, v => v); }
+        else if (element == typeof(float?)) { FillNullable(bag, column, (float?[])values, v => v); }
+        else if (element == typeof(double?)) { FillNullable(bag, column, (double?[])values, v => v); }
+        else if (element == typeof(bool?)) { BuildNullableBooleanColumn(bag, column, (bool?[])values); }
+        else if (element == typeof(DateTime)) { Fill(bag, column, (DateTime[])values, ArrowFormat.Micros); }
+        else if (element == typeof(DateTime?)) { FillNullable(bag, column, (DateTime?[])values, ArrowFormat.Micros); }
+        else if (element == typeof(DateTimeOffset)) { Fill(bag, column, (DateTimeOffset[])values, ArrowFormat.Micros); }
+        else if (element == typeof(DateTimeOffset?)) { FillNullable(bag, column, (DateTimeOffset?[])values, ArrowFormat.Micros); }
+        else if (element == typeof(DateOnly)) { Fill(bag, column, (DateOnly[])values, ArrowFormat.Days); }
+        else if (element == typeof(DateOnly?)) { FillNullable(bag, column, (DateOnly?[])values, ArrowFormat.Days); }
+        else if (element == typeof(TimeOnly)) { Fill(bag, column, (TimeOnly[])values, ArrowFormat.Micros); }
+        else if (element == typeof(TimeOnly?)) { FillNullable(bag, column, (TimeOnly?[])values, ArrowFormat.Micros); }
+        else if (element == typeof(TimeSpan)) { Fill(bag, column, (TimeSpan[])values, ArrowFormat.Micros); }
+        else if (element == typeof(TimeSpan?)) { FillNullable(bag, column, (TimeSpan?[])values, ArrowFormat.Micros); }
+        else { return false; }
+
+        return true;
+    }
+
+    // Copies every value through convert into a native buffer; no validity bitmap.
+    private void Fill<TIn, TOut>(BlockBag bag, ArrowArray* column, TIn[] values, Func<TIn, TOut> convert)
+        where TOut : unmanaged
+    {
+        var data = (TOut*)bag.Alloc((nuint)(sizeof(TOut) * Math.Max(_rowCount, 1)));
+        for (var i = 0; i < _rowCount; i++)
+        {
+            data[i] = convert(values[i]);
+        }
+
+        SetBuffers(bag, column, validity: null, data);
+    }
+
+    // Copies the present values through convert, and marks the nulls in a validity bitmap.
+    private void FillNullable<TIn, TOut>(BlockBag bag, ArrowArray* column, TIn?[] values, Func<TIn, TOut> convert)
+        where TIn : struct
+        where TOut : unmanaged
+    {
+        var data = (TOut*)bag.Alloc((nuint)(sizeof(TOut) * Math.Max(_rowCount, 1)));
+        var validity = Validity(bag, column, i => values[i].HasValue);
+        for (var i = 0; i < _rowCount; i++)
+        {
+            if (values[i] is { } value)
+            {
+                data[i] = convert(value);
+            }
+        }
+
+        SetBuffers(bag, column, validity, data);
+    }
+
+    private void BuildNullableBooleanColumn(BlockBag bag, ArrowArray* column, bool?[] flags)
+    {
+        var bits = (byte*)bag.Alloc((nuint)Math.Max((_rowCount + 7) / 8, 1));
+        var validity = Validity(bag, column, i => flags[i].HasValue);
+        for (var i = 0; i < _rowCount; i++)
+        {
+            if (flags[i] == true)
+            {
+                bits[i / 8] |= (byte)(1 << (i % 8));
+            }
+        }
+
+        SetBuffers(bag, column, validity, bits);
+    }
+
+    /// <summary>
+    /// A validity bitmap with a bit set for each present row, and the column's null count;
+    /// <see langword="null"/>, which Arrow allows, when every row is present.
+    /// </summary>
+    private byte* Validity(BlockBag bag, ArrowArray* column, Func<int, bool> present)
+    {
+        var bits = (byte*)bag.Alloc((nuint)Math.Max((_rowCount + 7) / 8, 1));
+        var nulls = 0L;
+        for (var i = 0; i < _rowCount; i++)
+        {
+            if (present(i))
+            {
+                bits[i / 8] |= (byte)(1 << (i % 8));
+            }
+            else
+            {
+                nulls++;
+            }
+        }
+
+        column->NullCount = nulls;
+        return nulls == 0 ? null : bits;
+    }
+
+    private static void SetBuffers(BlockBag bag, ArrowArray* column, byte* validity, void* data)
+    {
+        var buffers = (void**)bag.Alloc((nuint)(sizeof(void*) * 2));
+        buffers[0] = validity;
+        buffers[1] = data;
         column->NBuffers = 2;
         column->Buffers = buffers;
     }
@@ -279,7 +396,7 @@ internal sealed unsafe class ExportState
         offsets[_rowCount] = written;
 
         var buffers = (void**)bag.Alloc((nuint)(sizeof(void*) * 3));
-        buffers[0] = null;      // validity
+        buffers[0] = Validity(bag, column, i => strings[i] is not null);
         buffers[1] = offsets;
         buffers[2] = data;
 
@@ -345,7 +462,18 @@ internal static class ArrowFormat
     /// </remarks>
     internal static string For(Array column)
     {
-        var element = column.GetType().GetElementType();
+        var declared = column.GetType().GetElementType();
+
+        // A nullable column has the same Arrow type as its values, plus a validity bitmap.
+        var element = declared is null ? null : Nullable.GetUnderlyingType(declared) ?? declared;
+
+        // Timestamps in microseconds: UTC when every DateTime is Utc (or for DateTimeOffset,
+        // which is an instant), wall-clock time with no zone otherwise.
+        if (element == typeof(DateTime)) { return AllUtc(column) ? "tsu:UTC" : "tsu:"; }
+        if (element == typeof(DateTimeOffset)) { return "tsu:UTC"; }
+        if (element == typeof(DateOnly)) { return "tdD"; }
+        if (element == typeof(TimeOnly)) { return "ttu"; }
+        if (element == typeof(TimeSpan)) { return "tDu"; }
 
         if (element == typeof(sbyte)) { return "c"; }
         if (element == typeof(byte)) { return "C"; }
@@ -361,8 +489,47 @@ internal static class ArrowFormat
         if (element == typeof(string)) { return "u"; }
 
         throw new ArgumentException(
-            $"Arrow export does not support '{element?.Name}' columns. Supported: sbyte, "
-            + "byte, short, ushort, int, uint, long, ulong, float, double, bool and string.",
+            $"Arrow export does not support '{declared?.Name}' columns. Supported: sbyte, "
+            + "byte, short, ushort, int, uint, long, ulong, float, double, bool, string, "
+            + "DateTime, DateTimeOffset, DateOnly, TimeOnly and TimeSpan, and their nullable forms.",
             nameof(column));
+    }
+
+    private static readonly int EpochDay = new DateOnly(1970, 1, 1).DayNumber;
+
+    // Microseconds, rounding a sub-microsecond tick down (also before 1970).
+    internal static long Micros(DateTime value) => FloorDiv(value.Ticks - DateTime.UnixEpoch.Ticks, 10);
+
+    internal static long Micros(DateTimeOffset value) => FloorDiv(value.UtcTicks - DateTime.UnixEpoch.Ticks, 10);
+
+    internal static long Micros(TimeOnly value) => value.Ticks / 10;
+
+    internal static long Micros(TimeSpan value) => FloorDiv(value.Ticks, 10);
+
+    internal static int Days(DateOnly value) => value.DayNumber - EpochDay;
+
+    private static long FloorDiv(long value, long divisor)
+    {
+        var (quotient, remainder) = Math.DivRem(value, divisor);
+        return remainder < 0 ? quotient - 1 : quotient;
+    }
+
+    private static bool AllUtc(Array column)
+    {
+        var any = false;
+        foreach (var item in column)
+        {
+            if (item is DateTime value)
+            {
+                if (value.Kind != DateTimeKind.Utc)
+                {
+                    return false;
+                }
+
+                any = true;
+            }
+        }
+
+        return any;
     }
 }

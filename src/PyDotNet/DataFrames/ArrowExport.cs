@@ -73,8 +73,11 @@ public static unsafe class ArrowExport
     /// Columns keyed by name, in the order they should appear. Supported element types:
     /// <see cref="sbyte"/>, <see cref="byte"/>, <see cref="short"/>, <see cref="ushort"/>,
     /// <see cref="int"/>, <see cref="uint"/>, <see cref="long"/>, <see cref="ulong"/>,
-    /// <see cref="float"/>, <see cref="double"/>, <see cref="bool"/> and
-    /// <see cref="string"/>.
+    /// <see cref="float"/>, <see cref="double"/>, <see cref="bool"/>, <see cref="string"/>,
+    /// <see cref="DateTime"/>, <see cref="DateTimeOffset"/>, <see cref="DateOnly"/>,
+    /// <see cref="TimeOnly"/> and <see cref="TimeSpan"/>, and the nullable forms of the value
+    /// types (<c>int?[]</c>, <c>DateTime?[]</c>, …), whose <see langword="null"/> entries
+    /// become Arrow nulls, as do <see langword="null"/> strings.
     /// </param>
     /// <returns>
     /// A Python object any Arrow consumer accepts — <c>pyarrow.table(obj)</c>,
@@ -82,8 +85,20 @@ public static unsafe class ArrowExport
     /// must dispose it.
     /// </returns>
     /// <remarks>
+    /// <para>
     /// The returned object yields a single record batch, and can be consumed once. Consuming
     /// it twice raises on the Python side rather than releasing the buffers twice.
+    /// </para>
+    /// <para>
+    /// Only the non-nullable numeric columns are pinned and shared without copying. Every
+    /// other column is copied when the batch is read: booleans are bit-packed, strings
+    /// encoded as UTF-8, nullable columns need a validity bitmap, and the temporal types are
+    /// converted. <see cref="DateTime"/>, <see cref="DateTimeOffset"/>, <see cref="TimeOnly"/>
+    /// and <see cref="TimeSpan"/> become microseconds (timestamp, time64 and duration), a
+    /// sub-microsecond remainder rounded down; <see cref="DateOnly"/> becomes date32. A
+    /// <see cref="DateTime"/> column is a UTC timestamp when every value has
+    /// <see cref="DateTimeKind.Utc"/>, and a wall-clock timestamp with no zone otherwise.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// No columns were supplied, a column is null, the columns are of differing lengths, or
