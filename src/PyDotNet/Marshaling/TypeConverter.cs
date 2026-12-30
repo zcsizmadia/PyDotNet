@@ -189,7 +189,8 @@ internal static class TypeConverter
 
         if (typeof(T) == typeof(Half))
         {
-            return (T)(object)(Half)PyApi.Double(pyObj);
+            object half = (Half)PyApi.Double(pyObj);
+            return (T)half;
         }
 
         if (typeof(T) == typeof(string))
