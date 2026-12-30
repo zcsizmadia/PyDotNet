@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: dates, timestamps, times and durations in Arrow batches.** `ColumnDType` gains
+  `Date`, `Timestamp`, `Time` and `Duration`, which used to report `Unknown`, and
+  `ColumnInfo.TimeZone` gives a timestamp's zone. `RecordBatch.GetDateTimeColumn`,
+  `GetDateColumn`, `GetTimeColumn` and `GetDurationColumn` convert them to `DateTime`,
+  `DateOnly`, `TimeOnly` and `TimeSpan`, and `GetNullableColumn<T>` keeps their nulls. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
+
 - **DataFrames: nulls and booleans in Arrow batches.** `RecordBatch` gains `GetNullCount`,
   `GetValidity`, `GetNullableColumn<T>` (`long?[]`, `double?[]`, and `bool?[]` for boolean
   columns), `GetBooleanColumn`, which unpacks the bit-packed layout, and

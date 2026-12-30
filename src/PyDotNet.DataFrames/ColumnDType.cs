@@ -72,5 +72,32 @@ public enum ColumnDType
 
     /// <summary>Binary in the view layout (<c>"vz"</c> in Arrow format).</summary>
     BinaryView,
+
+    // ── Temporal ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A calendar date: date32 (<c>"tdD"</c>, days since 1970-01-01) or date64 (<c>"tdm"</c>,
+    /// milliseconds). Read it with <see cref="RecordBatch.GetDateColumn"/>.
+    /// </summary>
+    Date,
+
+    /// <summary>
+    /// An instant or a wall-clock time, in seconds, milliseconds, microseconds or nanoseconds
+    /// since 1970-01-01 (<c>"tss:"</c>…<c>"tsn:"</c>), with an optional time zone
+    /// (<see cref="ColumnInfo.TimeZone"/>). Read it with <see cref="RecordBatch.GetDateTimeColumn"/>.
+    /// </summary>
+    Timestamp,
+
+    /// <summary>
+    /// A time of day since midnight: time32 (<c>"tts"</c>, <c>"ttm"</c>) or time64 (<c>"ttu"</c>,
+    /// <c>"ttn"</c>). Read it with <see cref="RecordBatch.GetTimeColumn"/>.
+    /// </summary>
+    Time,
+
+    /// <summary>
+    /// A length of time (<c>"tDs"</c>…<c>"tDn"</c>). Read it with
+    /// <see cref="RecordBatch.GetDurationColumn"/>.
+    /// </summary>
+    Duration,
 }
 #pragma warning restore CA1720

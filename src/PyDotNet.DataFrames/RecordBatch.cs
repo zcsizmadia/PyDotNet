@@ -215,8 +215,10 @@ public sealed unsafe class RecordBatch : IDisposable
     /// <see langword="null"/> for each null entry, such as <c>long?[]</c> or <c>double?[]</c>.
     /// </summary>
     /// <typeparam name="T">
-    /// The element type, as for <see cref="GetColumn{T}"/>, or <see langword="bool"/> for a
-    /// boolean column.
+    /// The element type, as for <see cref="GetColumn{T}"/>; <see langword="bool"/> for a
+    /// boolean column; or, for the temporal types, <see cref="DateTime"/>,
+    /// <see cref="DateOnly"/>, <see cref="TimeOnly"/> or <see cref="TimeSpan"/> as their
+    /// <c>Get…Column</c> methods convert them.
     /// </typeparam>
     /// <param name="name">Column name (case-sensitive).</param>
     /// <exception cref="InvalidOperationException">
@@ -225,6 +227,12 @@ public sealed unsafe class RecordBatch : IDisposable
     public T?[] GetNullableColumn<T>(string name)
         where T : unmanaged
     {
+        // Each branch has checked T, so Unsafe.As reinterprets an array as its own type.
+        if (typeof(T) == typeof(DateTime)) { return Unsafe.As<T?[]>(ReadTimestamps(name)); }
+        if (typeof(T) == typeof(DateOnly)) { return Unsafe.As<T?[]>(ReadDates(name)); }
+        if (typeof(T) == typeof(TimeOnly)) { return Unsafe.As<T?[]>(ReadTimes(name)); }
+        if (typeof(T) == typeof(TimeSpan)) { return Unsafe.As<T?[]>(ReadDurations(name)); }
+
         if (typeof(T) == typeof(bool))
         {
             var child = BooleanChild(name);
@@ -251,6 +259,103 @@ public sealed unsafe class RecordBatch : IDisposable
         }
 
         return result;
+    }
+
+    // ── Temporal ──────────────────────────────────────────────────────────
+
+    private static readonly int EpochDay = new DateOnly(1970, 1, 1).DayNumber;
+
+    /// <summary>
+    /// Copies a <see cref="ColumnDType.Timestamp"/> column as <see cref="DateTime"/>. A column
+    /// with a <see cref="ColumnInfo.TimeZone"/> holds instants, read as
+    /// <see cref="DateTimeKind.Utc"/>; one without holds wall-clock times, read as
+    /// <see cref="DateTimeKind.Unspecified"/>. Nanoseconds round down to the 100 ns tick. A
+    /// null entry reads as <see langword="default"/>; <see cref="GetNullableColumn{T}"/> with
+    /// <see cref="DateTime"/> keeps it null.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for a column that isn't a timestamp.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown for a value outside <see cref="DateTime"/>'s range (years 1 to 9999).</exception>
+    public DateTime[] GetDateTimeColumn(string name) => OrDefault(ReadTimestamps(name));
+
+    /// <summary>
+    /// Copies a <see cref="ColumnDType.Date"/> column (date32 or date64) as
+    /// <see cref="DateOnly"/>. A null entry reads as <see langword="default"/>.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for a column that isn't a date.</exception>
+    public DateOnly[] GetDateColumn(string name) => OrDefault(ReadDates(name));
+
+    /// <summary>
+    /// Copies a <see cref="ColumnDType.Time"/> column (time of day) as <see cref="TimeOnly"/>,
+    /// nanoseconds rounded down to the tick. A null entry reads as <see langword="default"/>.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for a column that isn't a time.</exception>
+    public TimeOnly[] GetTimeColumn(string name) => OrDefault(ReadTimes(name));
+
+    /// <summary>
+    /// Copies a <see cref="ColumnDType.Duration"/> column as <see cref="TimeSpan"/>,
+    /// nanoseconds rounded down to the tick. A null entry reads as <see langword="default"/>.
+    /// </summary>
+    /// <param name="name">Column name (case-sensitive).</param>
+    /// <exception cref="InvalidOperationException">Thrown for a column that isn't a duration.</exception>
+    public TimeSpan[] GetDurationColumn(string name) => OrDefault(ReadDurations(name));
+
+    private DateTime?[] ReadTimestamps(string name)
+    {
+        var kind = ColumnOf(name).TimeZone is null ? DateTimeKind.Unspecified : DateTimeKind.Utc;
+        return ReadTemporal(name, ColumnDType.Timestamp, (value, unit)
+            => new DateTime(DateTime.UnixEpoch.Ticks + ArrowFormatHelper.ToTicks(value, unit), kind));
+    }
+
+    private DateOnly?[] ReadDates(string name)
+        => ReadTemporal(name, ColumnDType.Date, (value, unit)
+            => DateOnly.FromDayNumber(EpochDay + (int)(unit == 'D' ? value : ArrowFormatHelper.FloorDiv(value, 86_400_000))));
+
+    private TimeOnly?[] ReadTimes(string name)
+        => ReadTemporal(name, ColumnDType.Time, (value, unit) => new TimeOnly(ArrowFormatHelper.ToTicks(value, unit)));
+
+    private TimeSpan?[] ReadDurations(string name)
+        => ReadTemporal(name, ColumnDType.Duration, (value, unit) => TimeSpan.FromTicks(ArrowFormatHelper.ToTicks(value, unit)));
+
+    // Reads a temporal column's stored integers (int32 or int64), converting each with the
+    // unit letter from the format: "tdD" gives 'D', "tsu:UTC" gives 'u', "tDn" gives 'n'.
+    private TValue?[] ReadTemporal<TValue>(string name, ColumnDType dtype, Func<long, char, TValue> convert)
+        where TValue : struct
+    {
+        var child = Child(name, out var info);
+        if (info.DType != dtype)
+        {
+            throw new InvalidOperationException($"Column '{name}' has type {info.DType}, not {dtype}.");
+        }
+
+        var unit = info.Format[2];
+        var wide = ArrowFormatHelper.SpanElementType(info) == typeof(long);
+        var data = child->Buffers[1];
+        var validity = Validity(child);
+        var result = new TValue?[child->Length];
+        for (var i = 0; i < result.Length; i++)
+        {
+            var index = child->Offset + i;
+            if (!IsNull(validity, index))
+            {
+                result[i] = convert(wide ? ((long*)data)[index] : ((int*)data)[index], unit);
+            }
+        }
+
+        return result;
+    }
+
+    private static TValue[] OrDefault<TValue>(TValue?[] values)
+        where TValue : struct
+        => Array.ConvertAll(values, v => v.GetValueOrDefault());
+
+    private ColumnInfo ColumnOf(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(name);
+        return _columns[FindColumnIndex(name)];
     }
 
     private string?[] ReadStrings(string name, string? nullValue)
