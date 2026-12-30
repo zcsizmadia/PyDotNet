@@ -1,3 +1,4 @@
+using PyDotNet.Native;
 using PyDotNet.Runtime;
 using PyDotNet.Types;
 
@@ -99,17 +100,19 @@ public sealed class TorchScope : IDisposable
         ArgumentNullException.ThrowIfNull(interpreter);
         using var torch = interpreter.ImportModule("torch");
         using var fn = torch.GetAttr(factory);
-        var context = kwargs is null ? fn.Call(args) : fn.Call(args, kwargs);
-        try
+        using var context = kwargs is null ? fn.Call(args) : fn.Call(args, kwargs);
+        using (context.EnterContext())
         {
-            using var _ = context.EnterContext();
-        }
-        catch
-        {
-            context.Dispose();
-            throw;
         }
 
-        return new TorchScope(context);
+        // Entered: the scope takes its own reference, released when it exits.
+        return new TorchScope(NewReference(context));
+    }
+
+    private static PyObject NewReference(PyObject obj)
+    {
+        using var gil = new GilScope();
+        NativeMethods.Py_IncRef(obj.Handle);
+        return PyObject.FromNewReference(obj.Handle);
     }
 }
