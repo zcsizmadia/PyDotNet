@@ -504,13 +504,24 @@ using var table = pa.FromArrowStream(exported);
 using var frame = pl.FromArrow(ArrowExport.FromColumns(columns));
 ```
 
-**Numeric and boolean columns are handed over, not copied.** The .NET array is pinned and
-Arrow points straight at it. String columns are the exception and must be encoded once:
-.NET strings are UTF-16 and separately allocated, while Arrow needs one contiguous UTF-8
-block with an offsets array.
+**Numeric columns are handed over, not copied.** The .NET array is pinned and Arrow points
+straight at it. Every other column is copied once, when the batch is read, because its .NET
+layout isn't Arrow's:
 
-Supported element types: `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`,
-`ulong`, `float`, `double`, `bool`, `string`. Every column must be the same length —
+| .NET element type | Arrow type | Why it's copied |
+|---|---|---|
+| `sbyte` … `ulong`, `float`, `double` | `int8` … `uint64`, `float`, `double` | Not copied: pinned. |
+| `bool` | `bool` | Arrow packs one bit per value. |
+| `string` | `utf8` | .NET strings are UTF-16 and separately allocated; Arrow wants one UTF-8 block. |
+| `int?`, `double?`, `bool?`, … (any of the above, nullable) | the same type, with nulls | A validity bitmap is built, and the values are copied out of `Nullable<T>`. |
+| `DateTime` | `timestamp[us]`, or `timestamp[us, UTC]` when every value is `DateTimeKind.Utc` | Ticks become microseconds since 1970. |
+| `DateTimeOffset` | `timestamp[us, UTC]` | The same, from the UTC instant. |
+| `DateOnly` | `date32` | Days since 1970. |
+| `TimeOnly` | `time64[us]` | Microseconds since midnight. |
+| `TimeSpan` | `duration[us]` | Microseconds. |
+
+`null` entries, in a nullable column or a `string[]`, become Arrow nulls. The temporal types,
+nullable or not, round sub-microsecond ticks down. Every column must be the same length —
 Arrow has no representation for a ragged batch, so a mismatch throws rather than producing
 something that fails later.
 
@@ -523,10 +534,6 @@ the .NET wrapper is disposed, for exactly as long as Python is still using it.
 A stream can be consumed once — the consumer takes ownership and releases it. Asking twice
 raises on the Python side rather than releasing the same buffers twice. Export again to
 read the data a second time.
-
-> Nulls are not yet expressible: every column is exported fully populated. Nullability and
-> dictionary encoding are noted in
-> [#94](https://github.com/zcsizmadia/PyDotNet/issues/94).
 
 ## Zero-copy usage notes
 

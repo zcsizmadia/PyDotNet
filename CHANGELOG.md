@@ -24,6 +24,11 @@ previously published version, and the build fails on an unintended breaking API 
   dictionaries, such as Polars `Categorical` and `Enum` columns; `GetDictionaryValues` returns
   the distinct values; and `GetColumn<T>` still reads the codes. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 
+- **`ArrowExport`: nullable and temporal columns.** `FromColumns` accepts nullable value
+  arrays (`int?[]`, `double?[]`, `bool?[]`, …), whose nulls become Arrow nulls, and
+  `DateTime` (`timestamp[us]`, UTC when every value is `Utc`), `DateTimeOffset`, `DateOnly`
+  (`date32`), `TimeOnly` (`time64[us]`) and `TimeSpan` (`duration[us]`), nullable or not.
+  These are copied; plain numeric columns are still pinned. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 - **DataFrames: dates, timestamps, times and durations in Arrow batches.** `ColumnDType` gains
   `Date`, `Timestamp`, `Time` and `Duration`, which used to report `Unknown`, and
   `ColumnInfo.TimeZone` gives a timestamp's zone. `RecordBatch.GetDateTimeColumn`,
@@ -222,6 +227,9 @@ previously published version, and the build fails on an unintended breaking API 
   ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
 
 ### Fixed
+
+- **`ArrowExport` sent a `null` string as `""`.** A `null` entry in a `string[]` column now
+  exports as an Arrow null. ([#202](https://github.com/zcsizmadia/PyDotNet/issues/202))
 
 - **`PyTorchTensor.ToArray` threw on a strided view.** A transposed or sliced tensor failed
   with "requires a contiguous tensor"; `ToArray` now copies any view in row-major order, as
