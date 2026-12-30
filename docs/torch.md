@@ -322,6 +322,7 @@ Each takes a `double` or another tensor and returns a `bool` tensor.
 
 | Member | Python equivalent | Description |
 |--------|-------------------|-------------|
+| `this[params Range[]]` / `Slice(params Range[])` | `t[1:3, :, -2:]` | `t[1..3, .., ^2..]`: one range per leading dimension; a view. Ranges outside a dimension throw instead of clamping. |
 | `Narrow(dim, start, length)` | `narrow(...)`, `t[:, a:b]` | A slice along one dimension; a view. |
 | `Select(dim, index)` | `select(...)`, `t[i]` | One entry along `dim`, which is removed; a view. |
 | `IndexSelect(dim, indices)` | `index_select(...)` | The entries at a 1-D integer tensor of indices; a copy. |
