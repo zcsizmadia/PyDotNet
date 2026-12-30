@@ -1412,6 +1412,7 @@ public sealed class PyTorchTensor : PyTensor
         dtype switch
         {
             TensorDataType.Float16 => "float16",
+            TensorDataType.BFloat16 => "bfloat16",
             TensorDataType.Float32 => "float32",
             TensorDataType.Float64 => "float64",
             TensorDataType.Int8 => "int8",
@@ -1431,6 +1432,11 @@ public sealed class PyTorchTensor : PyTensor
     private static DLDataType GetDLDataType<T>()
         where T : unmanaged
     {
+        if (typeof(T) == typeof(Half))
+        {
+            return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 16, Lanes = 1 };
+        }
+
         if (typeof(T) == typeof(float))
         {
             return new DLDataType { Code = (byte)DLDataTypeCode.FloatingPoint, Bits = 32, Lanes = 1 };

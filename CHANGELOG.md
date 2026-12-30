@@ -18,6 +18,9 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Half and BFloat16.** `TensorDataType.BFloat16` (`torch.bfloat16`, recognised from torch
+  and DLPack, usable in `ToDtype` and the factories), and `System.Half` in
+  `PyTorchTensor.FromArray`, `ToArray` and `Item` for float16 tensors. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **Matplotlib: Pcolormesh and Contour.** `Axes.Pcolormesh` (optionally at x/y coordinates)
   returns a `QuadMesh`, and `Axes.Contour` draws lines or filled bands (`ContourOptions`) and
   returns a `ContourSet` with `Levels` and `Label()`. `Figure.Colorbar` takes either through
@@ -184,6 +187,10 @@ previously published version, and the build fails on an unintended breaking API 
   whole Python drain, up to `AsyncShutdownTimeout`, however long the host allowed. It now
   returns when the host's token fires, logging a warning, and the drain finishes in the
   background. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
+- **Reading a tensor as a wider element type read past its end.** `DLPackTensor.AsSpan<T>`,
+  and the `ToArray<T>` methods built on it, didn't compare `T` with the tensor's element size,
+  so `ToArray<double>()` on a float32 tensor returned twice as many values, half of them read
+  from memory beyond the tensor. A mismatched size now throws `InvalidOperationException`. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **`PyTorchTensor.Max(dim)` and `Min(dim)` returned a broken tensor.** torch returns a
   `(values, indices)` named tuple there, which was wrapped as a tensor with an empty shape
   and an unknown dtype. They now return the values; the new `MaxWithIndices` and
