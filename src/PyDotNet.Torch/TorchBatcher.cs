@@ -228,45 +228,67 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
 
     private void Run(List<Request> batch)
     {
-        PyTorchTensor? output = null;
         try
         {
-            using (var stacked = PyTorchTensor.Stack(_interpreter, [.. batch.Select(r => r.Input)]))
-            {
-                output = _model.Forward(stacked);
-            }
-
-            if (output.Rank == 0 || output.Shape[0] != batch.Count)
-            {
-                throw new InvalidOperationException(
-                    $"The model returned a tensor of shape [{string.Join(", ", output.Shape)}] for a batch of "
-                    + $"{batch.Count}: its first dimension must be the batch.");
-            }
-
+            using var output = Forward(batch);
             for (var i = 0; i < batch.Count; i++)
             {
-                var row = output.Select(0, i);
-                if (!batch[i].Completion.TrySetResult(row))
+                PyTorchTensor? row = output.Select(0, i);
+                try
                 {
-                    row.Dispose();
+                    // Handed over unless the caller has given up.
+                    if (batch[i].Completion.TrySetResult(row))
+                    {
+                        row = null;
+                    }
+                }
+                finally
+                {
+                    row?.Dispose();
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (FailAll(batch, ex))
         {
-            foreach (var request in batch)
-            {
-                request.Completion.TrySetException(ex);
-            }
+            // FailAll has handed the exception to every caller in the batch.
         }
         finally
         {
-            output?.Dispose();
             foreach (var request in batch)
             {
                 request.Dispose();
             }
         }
+    }
+
+    private PyTorchTensor Forward(List<Request> batch)
+    {
+        using var stacked = PyTorchTensor.Stack(_interpreter, [.. batch.Select(r => r.Input)]);
+        var output = _model.Forward(stacked);
+        if (output.Rank == 0 || output.Shape[0] != batch.Count)
+        {
+            var shape = string.Join(", ", output.Shape);
+            output.Dispose();
+            throw new InvalidOperationException(
+                $"The model returned a tensor of shape [{shape}] for a batch of {batch.Count}: "
+                + "its first dimension must be the batch.");
+        }
+
+        return output;
+    }
+
+    /// <summary>
+    /// Fails every request in <paramref name="batch"/> with <paramref name="exception"/>. Always
+    /// true: whatever went wrong belongs to the batch's callers, not to the batcher's loop.
+    /// </summary>
+    private static bool FailAll(List<Request> batch, Exception exception)
+    {
+        foreach (var request in batch)
+        {
+            request.Completion.TrySetException(exception);
+        }
+
+        return true;
     }
 
     private sealed class Request : IDisposable

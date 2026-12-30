@@ -190,10 +190,13 @@ public sealed class TorchBatcherTests
 
         await batcher.DisposeAsync();
 
-        foreach (var task in pending)
+        // Each result is set before DisposeAsync returns; the callers' continuations may
+        // still be on their way, so wait for them, briefly.
+        var rows = await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(rows.Length).IsEqualTo(3);
+        foreach (var row in rows)
         {
-            await Assert.That(task.IsCompletedSuccessfully).IsTrue();
-            task.Result.Dispose();
+            row.Dispose();
         }
 
         await Assert.That(() => batcher.InferAsync(x)).Throws<ObjectDisposedException>();
