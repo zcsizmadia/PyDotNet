@@ -18,6 +18,8 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Torch: range indexing.** `PyTorchTensor` indexes with one `Range` per leading dimension,
+  `t[1..3, .., ^2..]` (also `Slice(...)`), giving a view like Python's `t[1:3, :, -2:]`. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **DataFrames: `Pivot` and `Melt`.** `DataFrame.Pivot(index, on, values, aggregate)` and
   `Melt(idColumns, valueColumns, variableName, valueName)` return the same flat frame on pandas
   and Polars: an explicit aggregate (`first` by default), new columns named by their value as
@@ -204,6 +206,10 @@ previously published version, and the build fails on an unintended breaking API 
   ([#98](https://github.com/zcsizmadia/PyDotNet/issues/98))
 
 ### Fixed
+
+- **`PyTorchTensor.ToArray` threw on a strided view.** A transposed or sliced tensor failed
+  with "requires a contiguous tensor"; `ToArray` now copies any view in row-major order, as
+  `CopyTo` does, and reads GPU tensors too. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 
 - **The hosted service ignored the host's shutdown timeout.** `StopAsync` waited for the
   whole Python drain, up to `AsyncShutdownTimeout`, however long the host allowed. It now
