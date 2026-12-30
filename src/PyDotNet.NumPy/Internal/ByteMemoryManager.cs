@@ -6,7 +6,7 @@ namespace PyDotNet.NumPy.Internal;
 /// <summary>
 /// The bytes of a <see cref="Memory{T}"/>, as a <see cref="Memory{T}"/> of <see langword="byte"/>
 /// over the same storage, for element types Python has no buffer format for, such as
-/// <see cref="System.Numerics.Complex"/>. Pinning it pins the original memory.
+/// <see cref="System.Numerics.Complex"/>, or <see cref="Half"/> before Python 3.12. Pinning it pins the original memory.
 /// </summary>
 internal sealed class ByteMemoryManager<T> : MemoryManager<byte>
     where T : unmanaged

@@ -251,9 +251,9 @@ public sealed class NumpyModule : IDisposable
 
         // The memoryview owns the pin, and NumPy keeps it alive through array.base, so the
         // memory stays pinned exactly as long as Python can reach it.
-        // Python has no buffer format for complex numbers, so a Complex array crosses as
-        // its bytes; frombuffer reads them by the dtype either way.
-        var buffer = typeof(T) == typeof(System.Numerics.Complex)
+        // Python has no buffer format for complex numbers, nor for float16 before 3.12, so
+        // those arrays cross as their bytes; frombuffer reads them by the dtype either way.
+        var buffer = typeof(T) == typeof(System.Numerics.Complex) || typeof(T) == typeof(Half)
             ? PyDotNet.Exports.PyMemoryResult.Wrap(new ByteMemoryManager<T>(data).Memory)
             : PyDotNet.Exports.PyMemoryResult.Wrap(data);
         using var flat = _np.Call(

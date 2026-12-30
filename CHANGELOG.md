@@ -22,8 +22,7 @@ previously published version, and the build fails on an unintended breaking API 
   wraps `fft`/`ifft`/`rfft`/`irfft`/`fftfreq`/`rfftfreq`. `System.Numerics.Complex` (complex128)
   and `Half` (float16) now cross in both directions: `FromMemory`/`FromSpan` (zero-copy) and
   `ToArray<T>`, so complex results such as `Linalg.Eig` can be read. `NdArray.Sum<T>()` returns
-  the sum as `T`, exact for int64 sums past 2^53. Exported `Memory<Half>` results now cross as
-  float16 `memoryview`s. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
+  the sum as `T`, exact for int64 sums past 2^53. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
 
 - **Half and BFloat16.** `TensorDataType.BFloat16` (`torch.bfloat16`, recognised from torch
   and DLPack, usable in `ToDtype` and the factories), and `System.Half` in
