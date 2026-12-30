@@ -1,3 +1,4 @@
+using PyDotNet.DataFrames.Internal;
 using PyDotNet.Exceptions;
 using PyDotNet.Native;
 using PyDotNet.Runtime;
@@ -83,6 +84,72 @@ public sealed class PolarsModule : IDisposable
     }
 
     /// <summary>
+    /// Calls <c>polars.read_csv</c> with <paramref name="options"/>: <c>separator</c>,
+    /// <c>has_header</c>, <c>columns</c>, <c>n_rows</c> and <c>schema_overrides</c>.
+    /// </summary>
+    /// <param name="path">Path to the CSV file.</param>
+    /// <param name="options">The options; unset ones keep Polars' defaults.</param>
+    public DataFrame ReadCsv(string path, CsvReadOptions options)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        options.Validate();
+
+        var kwargs = new Dictionary<string, object?>();
+        if (options.Separator is { } separator) { kwargs["separator"] = separator.ToString(); }
+        if (options.HasHeader is { } header) { kwargs["has_header"] = header; }
+        if (options.Columns is not null) { kwargs["columns"] = options.Columns.ToArray(); }
+        if (options.RowLimit is { } limit) { kwargs["n_rows"] = limit; }
+
+        var columns = options.ColumnTypes?.Keys.ToArray() ?? [];
+        using var dtypes = new PyObjectList(columns.Length);
+        foreach (var column in columns)
+        {
+            dtypes.Add(_pl.GetAttr(CsvReadOptions.PolarsTypeName(options.ColumnTypes![column])));
+        }
+
+        if (columns.Length > 0)
+        {
+            var overrides = new Dictionary<string, object?>(columns.Length);
+            for (var i = 0; i < columns.Length; i++)
+            {
+                overrides[columns[i]] = dtypes[i];
+            }
+
+            kwargs["schema_overrides"] = overrides;
+        }
+
+        using var result = _pl.Call("read_csv", [path], kwargs);
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>Calls <c>polars.read_ndjson(path)</c>: JSON Lines, one object per line.</summary>
+    /// <param name="path">Path to the NDJSON file.</param>
+    public DataFrame ReadNdjson(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var result = _pl.Call("read_ndjson", path);
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Calls <c>polars.read_ipc(path)</c>: an Arrow IPC (Feather v2) file, such as one written by
+    /// <see cref="DataFrame.WriteIpc"/> from either backend.
+    /// </summary>
+    /// <param name="path">Path to the IPC file.</param>
+    public DataFrame ReadIpc(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var result = _pl.Call("read_ipc", path);
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
     /// Calls <c>polars.read_parquet(path)</c> and returns the resulting DataFrame.
     /// </summary>
     /// <param name="path">Path to the Parquet file.</param>
@@ -99,8 +166,8 @@ public sealed class PolarsModule : IDisposable
     /// Calls <c>polars.read_json(path)</c> and returns the resulting DataFrame.
     /// </summary>
     /// <remarks>
-    /// The file must be a JSON array of records. Polars reads JSON Lines (NDJSON) with
-    /// <c>read_ndjson</c>, which this method does not call.
+    /// The file must be a JSON array of records. For JSON Lines (NDJSON), use
+    /// <see cref="ReadNdjson"/>.
     /// </remarks>
     /// <param name="path">Path to a JSON file.</param>
     public DataFrame ReadJson(string path)

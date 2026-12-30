@@ -83,6 +83,79 @@ public sealed class PandasModule : IDisposable
     }
 
     /// <summary>
+    /// Calls <c>pandas.read_csv</c> with <paramref name="options"/>: <c>sep</c>, <c>header</c>,
+    /// <c>usecols</c>, <c>nrows</c> and <c>dtype</c>. Without a header, the columns are named
+    /// <c>column_1</c>, <c>column_2</c>, and so on, as Polars names them, instead of 0, 1, ….
+    /// </summary>
+    /// <param name="path">Path to the CSV file.</param>
+    /// <param name="options">The options; unset ones keep pandas' defaults.</param>
+    public DataFrame ReadCsv(string path, CsvReadOptions options)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        options.Validate();
+
+        var kwargs = new Dictionary<string, object?>();
+        if (options.Separator is { } separator) { kwargs["sep"] = separator.ToString(); }
+        if (options.NoHeader) { kwargs["header"] = null; }
+        if (options.Columns is not null) { kwargs["usecols"] = options.Columns.ToArray(); }
+        if (options.RowLimit is { } limit) { kwargs["nrows"] = limit; }
+        if (options.ColumnTypes is not null)
+        {
+            var dtypes = new Dictionary<string, object?>();
+            foreach (var (column, type) in options.ColumnTypes)
+            {
+                dtypes[column] = CsvReadOptions.PandasTypeName(type);
+            }
+
+            kwargs["dtype"] = dtypes;
+        }
+
+        using var result = _pd.Call("read_csv", [path], kwargs);
+        if (!options.NoHeader)
+        {
+            return DataFrame.FromPyObject(result);
+        }
+
+        using var columns = result.GetAttr("columns");
+        var names = new string[columns.Length];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = $"column_{i + 1}";
+        }
+
+        using var setAxis = result.GetAttr("set_axis");
+        using var renamed = setAxis.Call([names], new Dictionary<string, object?> { ["axis"] = 1 });
+        return DataFrame.FromPyObject(renamed);
+    }
+
+    /// <summary>Calls <c>pandas.read_json(path, lines=True)</c>: JSON Lines, one object per line.</summary>
+    /// <param name="path">Path to the NDJSON file.</param>
+    public DataFrame ReadNdjson(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var result = _pd.Call("read_json", [path], new Dictionary<string, object?> { ["lines"] = true });
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
+    /// Calls <c>pandas.read_feather(path)</c>: an Arrow IPC (Feather v2) file, such as one
+    /// written by <see cref="DataFrame.WriteIpc"/> from either backend. Requires <c>pyarrow</c>.
+    /// </summary>
+    /// <param name="path">Path to the IPC file.</param>
+    public DataFrame ReadIpc(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using var result = _pd.Call("read_feather", path);
+        return DataFrame.FromPyObject(result);
+    }
+
+    /// <summary>
     /// Calls <c>pandas.read_parquet(path)</c> and returns the resulting DataFrame.
     /// Requires <c>pyarrow</c> or <c>fastparquet</c> to be installed.
     /// </summary>
