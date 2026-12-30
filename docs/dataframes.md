@@ -76,6 +76,9 @@ PyRuntime.Shutdown();
 | `ReadCsv(path)` | Calls `pandas.read_csv(path)`. |
 | `ReadParquet(path)` | Calls `pandas.read_parquet(path)`. |
 | `ReadJson(path)` | Calls `pandas.read_json(path)`. |
+| `ReadCsv(path, CsvReadOptions)` | `read_csv` with [options](#csv-options). |
+| `ReadNdjson(path)` | JSON Lines (`read_json(lines=True)`). |
+| `ReadIpc(path)` | An Arrow IPC / Feather file (`read_feather`). Needs `pyarrow`. |
 | `FromArrow(PyObject)` | A frame from Arrow data: an `ArrowExport` stream, a `pyarrow.Table`, or anything with `__arrow_c_stream__`. Needs `pyarrow`. |
 | `Concat(params DataFrame[])` | Stacks frames vertically with a fresh index (`pd.concat(..., ignore_index=True)`); columns matched by name. |
 | `Module` | The underlying `pandas` module `PyObject`. |
@@ -89,6 +92,9 @@ PyRuntime.Shutdown();
 | `ReadCsv(path)` | Calls `polars.read_csv(path)`. |
 | `ReadParquet(path)` | Calls `polars.read_parquet(path)`. |
 | `ReadJson(path)` | Calls `polars.read_json(path)`. |
+| `ReadCsv(path, CsvReadOptions)` | `read_csv` with [options](#csv-options). |
+| `ReadNdjson(path)` | JSON Lines (`read_ndjson`). |
+| `ReadIpc(path)` | An Arrow IPC / Feather file (`read_ipc`). |
 | `FromArrow(PyObject)` | A frame from Arrow data: an `ArrowExport` stream, a `pyarrow.Table` or `RecordBatch`, or anything with `__arrow_c_stream__`. |
 | `Concat(params DataFrame[])` | Stacks frames vertically (`pl.concat(..., how="vertical")`); same columns, order and types. |
 | `ScanParquet(path)` / `ScanCsv(path)` / `ScanNdjson(path)` | Start a [lazy query](#lazy-queries-polars) over a file or glob. |
@@ -306,6 +312,39 @@ here so the caller writes it once.
 objects on both backends: pandas defaults `to_json` to a column-oriented layout and polars
 writes rows, so the orientation is stated explicitly and the output is readable by something
 that does not know which library wrote it.
+
+`WriteNdjson` writes JSON Lines, one object per row, and `WriteIpc` writes an Arrow IPC
+(Feather v2) file. Either backend reads both back, whichever one wrote them. pandas'
+`to_feather` refuses any index but the default, so `WriteIpc` drops the index first: a
+filtered pandas frame saves without error, and the index is not saved.
+
+### CSV options
+
+`CsvReadOptions` means the same on both backends:
+
+| Option | Polars | pandas |
+|---|---|---|
+| `Separator` | `separator` | `sep` |
+| `HasHeader` | `has_header` | `header=None` when `false` |
+| `Columns` | `columns` | `usecols` |
+| `RowLimit` | `n_rows` | `nrows` |
+| `ColumnTypes` | `schema_overrides` | `dtype` |
+
+- **Column types** use portable names: `int8`…`int64`, `uint8`…`uint64`, `float32`,
+  `float64`, `string` and `bool`. An unknown name throws `ArgumentException` before anything
+  is read.
+- **Without a header,** both backends name the columns `column_1`, `column_2`, and so on.
+  pandas would otherwise use 0, 1, …. `Columns` and `ColumnTypes` pick columns by name, so
+  they need a header.
+
+```csharp
+using var orders = pl.ReadCsv("orders.csv", new CsvReadOptions
+{
+    Separator = ';',
+    Columns = ["id", "amount"],
+    ColumnTypes = new Dictionary<string, string> { ["amount"] = "float64" },
+});
+```
 
 ## Lazy queries (Polars)
 

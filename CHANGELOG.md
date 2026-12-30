@@ -18,6 +18,12 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **DataFrames: CSV options, NDJSON and Arrow IPC.** `ReadCsv(path, CsvReadOptions)` on both
+  modules takes a separator, header flag, column subset, row limit and column types, with the
+  same meaning on pandas and Polars. `ReadNdjson`/`ReadIpc` on both modules and
+  `DataFrame.WriteNdjson`/`WriteIpc` read and write JSON Lines and Arrow IPC (Feather) files,
+  readable by either backend. ([#206](https://github.com/zcsizmadia/PyDotNet/issues/206))
+
 - **NumPy: FFT, complex and half-precision arrays, and an exact `Sum<T>`.** `NumpyModule.Fft`
   wraps `fft`/`ifft`/`rfft`/`irfft`/`fftfreq`/`rfftfreq`. `System.Numerics.Complex` (complex128)
   and `Half` (float16) now cross in both directions: `FromMemory`/`FromSpan` (zero-copy) and

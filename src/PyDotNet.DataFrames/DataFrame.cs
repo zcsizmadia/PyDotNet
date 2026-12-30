@@ -670,6 +670,54 @@ public sealed class DataFrame : IDisposable
         }
     }
 
+    /// <summary>
+    /// Saves the DataFrame as JSON Lines, one object per row (Polars <c>write_ndjson</c>, pandas
+    /// <c>to_json(orient="records", lines=True)</c>).
+    /// </summary>
+    public void WriteNdjson(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (IsPandas())
+        {
+            using var fn = _obj.GetAttr("to_json");
+            using var _ = fn.Call(
+                [path],
+                new Dictionary<string, object?> { ["orient"] = "records", ["lines"] = true });
+        }
+        else
+        {
+            using var fn = _obj.GetAttr("write_ndjson");
+            using var _ = fn.Call(path);
+        }
+    }
+
+    /// <summary>
+    /// Saves the DataFrame as an Arrow IPC (Feather v2) file, which either backend reads back
+    /// with <c>ReadIpc</c> (Polars <c>write_ipc</c>, pandas <c>to_feather</c>, which requires
+    /// <c>pyarrow</c>). The pandas index is not saved.
+    /// </summary>
+    public void WriteIpc(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (IsPandas())
+        {
+            // to_feather refuses any index but the default one, such as a filtered frame's.
+            using var resetIndex = _obj.GetAttr("reset_index");
+            using var plain = resetIndex.Call([], new Dictionary<string, object?> { ["drop"] = true });
+            using var fn = plain.GetAttr("to_feather");
+            using var _ = fn.Call(path);
+        }
+        else
+        {
+            using var fn = _obj.GetAttr("write_ipc");
+            using var _ = fn.Call(path);
+        }
+    }
+
     // ── Row selection ─────────────────────────────────────────────────────
 
     /// <summary>
