@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Arrow: `PyArrowBridge` for embedding.** Reads any Python object with `__arrow_c_stream__`
+  (pyarrow, Polars, pandas) as an Apache.Arrow `IArrowArrayStream` or `RecordBatch`, and hands
+  Apache.Arrow data back to Python, without copying. `DataFrame.AsPyObject()` connects it to
+  PyDotNet.DataFrames. ([#203](https://github.com/zcsizmadia/PyDotNet/issues/203))
 - **DataFrames: generated `ToRecords<T>()` materializers.** Mark a type `[DataFrameRecord]`
   and the source generator emits code that calls its constructor and setters directly, with
   no reflection and no boxing. Columns match and convert by the same rules as before.

@@ -50,3 +50,35 @@ table = pa.table(prices.returns(batch)) # or pl.from_arrow(...)
 Without this package, PyDotNet reports warning PYX013 for every exported member that uses these types. They still cross, as opaque `pydotnet.Handle`s.
 
 See [Exporting C# classes to Python](exports.md#arrow-tables) for the full rules: lifetime, results, and what is refused.
+
+## Embedding: `PyArrowBridge`
+
+.NET code that embeds Python can use the same exchange directly, without exporting a method. `PyArrowBridge` reads any Python object with `__arrow_c_stream__` as Apache.Arrow data, and hands Apache.Arrow data to any Python Arrow consumer, without copying either way:
+
+| Call | Does |
+|---|---|
+| `ImportStream(PyObject)` | Reads a pyarrow `Table` or `RecordBatchReader`, a Polars or pandas `DataFrame` as an `IArrowArrayStream`. The caller owns it. |
+| `ImportRecordBatch(PyObject)` | Reads a `pyarrow.RecordBatch`, or a stream of exactly one batch, as a `RecordBatch`. The caller owns it. |
+| `Export(IArrowArrayStream)`, `Export(RecordBatch)` | Wraps the data as a `pydotnet.ArrowStream`, which owns it from then on. Read it once, with `pyarrow.table(s)`, `polars.DataFrame(s)` or PyDotNet.DataFrames' `PolarsModule.FromArrow`. |
+
+With PyDotNet.DataFrames, `DataFrame.AsPyObject()` hands a frame over. This gives Apache.Arrow's full type system (nulls, dates, dictionaries, nesting), and `Microsoft.Data.Analysis` through `DataFrame.FromArrowRecordBatch`:
+
+```csharp
+using var interp = PyRuntime.CreateInterpreter();
+using var pl = PolarsModule.Import(interp);
+using var df = pl.ReadParquet("trades.parquet");
+
+using (var stream = PyArrowBridge.ImportStream(df.AsPyObject()))
+{
+    while (await stream.ReadNextRecordBatchAsync() is { } batch)
+    {
+        using (batch) { /* views Polars' buffers */ }
+    }
+}
+
+RecordBatch summary = Summarize();                     // built with Apache.Arrow
+using var exported = PyArrowBridge.Export(summary);    // Python owns summary now
+using var back = pl.FromArrow(exported);
+```
+
+The imported data views Python's buffers, which stay alive until it's disposed.

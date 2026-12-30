@@ -178,6 +178,17 @@ public sealed class ToRecordsTests
     }
 
     [Test]
+    public async Task AsPyObject_IsTheUnderlyingFrame()
+    {
+        using var interp = PyRuntime.CreateInterpreter();
+        using var df = DataFrame.FromPyObject(interp.Evaluate("__import__('polars').DataFrame({'n': [1, 2]})"));
+        using var height = interp.Evaluate("lambda f: f.height");
+        using var rows = height.Call(df.AsPyObject());
+
+        await Assert.That(rows.As<long>()).IsEqualTo(2L);
+    }
+
+    [Test]
     public async Task UnsatisfiableConstructor_NamesTheMissingParameter()
     {
         var ex = await Assert.That(() => Read<NeedsAge>("pl.DataFrame({'name': ['a']})")).Throws<InvalidOperationException>();
