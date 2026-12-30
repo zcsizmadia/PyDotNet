@@ -192,6 +192,17 @@ thread throws `InvalidOperationException`.
 Without CUDA, the CUDA members report `false` or zero and the housekeeping calls do nothing,
 so the same code runs on CPU-only machines.
 
+The factories take a device, so a tensor can start out where it's used:
+
+```csharp
+var device = TorchDevice.GetDefaultDevice(interp);              // "cuda", "mps" or "cpu"
+using var noise = PyTorchTensor.Zeros(interp, [64, 128], device);
+using var input = PyTorchTensor.FromArray(interp, pixels, [1, 3, 224, 224], device);
+```
+
+`FromArray` with `"cpu"` is the zero-copy tensor over the array. With any other device, the
+data is copied there, and the array is free to reuse as soon as the call returns.
+
 ## API reference
 
 ### `PyTorchTensor`
@@ -359,6 +370,12 @@ All factory methods are `static` and return a new owned tensor.
 | `FromArray<T>(interp, data, shape)` | `torch.from_dlpack(...)` | Zero-copy from .NET array via DLPack. |
 | `FromMemory<T>(interp, memory, params shape)` | `torch.from_dlpack(...)` | Zero-copy from any `Memory<T>`; see the pooled-buffer warning above. |
 | `From(PyObject)` | — | Wraps an existing Python `torch.Tensor` object. |
+
+`Zeros`, `Ones`, `Empty`, `Full`, `Arange`, `Linspace` and `FromArray` each have an overload
+taking a `string device` (`"cpu"`, `"cuda"`, `"cuda:1"`, `"mps"`) after the shape or range,
+such as `Zeros(interp, shape, "cuda", dtype)` or `Arange(interp, 0, 10, 1, dtype, "cuda")`. The
+factories allocate directly on the device rather than on the CPU and then copying. See
+[Devices](#devices).
 
 ### `TensorDataType`
 
