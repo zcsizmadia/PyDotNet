@@ -93,6 +93,22 @@ public sealed class Figure : IDisposable
     }
 
     /// <summary>
+    /// Calls any <c>Figure</c> method by name, for those this wrapper doesn't cover, and returns
+    /// the result, which the caller disposes.
+    /// </summary>
+    /// <param name="method">The method name, such as <c>set_facecolor</c>.</param>
+    /// <param name="args">Positional arguments.</param>
+    /// <param name="kwargs">Keyword arguments, or <see langword="null"/>.</param>
+    public PyObject Call(string method, object?[] args, IDictionary<string, object?>? kwargs = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentNullException.ThrowIfNull(args);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var fn = _fig.GetAttr(method);
+        return kwargs is null or { Count: 0 } ? fn.Call(args) : fn.Call(args, kwargs);
+    }
+
+    /// <summary>
     /// Returns the underlying <c>matplotlib.figure.Figure</c>, for calls this wrapper doesn't
     /// cover. It shares this figure's lifetime; do not dispose it.
     /// </summary>
