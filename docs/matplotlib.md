@@ -85,6 +85,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 |--------|-------------------|-------------|
 | `Plot(x, y, color?, label?, lineStyle?)` | `ax.plot(x, y, ...)` | Line chart. |
 | `Plot(x, y, LineOptions)` | `ax.plot(x, y, ...)` | Line chart with `Marker`, `MarkerSize`, `LineStyle`, `LineWidth`, `Color`, `Label` and `Alpha`. |
+| `Plot(ReadOnlyMemory<double> x, y, LineOptions?)` / `Scatter(ReadOnlyMemory<double> x, y, ...)` | `ax.plot` / `ax.scatter` | [Zero-copy](#large-series) line and scatter charts. |
 | `Plot(DateTime[] x, y, ...)` | `ax.plot(dates, y, ...)` | Line chart over dates. Values are plotted at their wall-clock time, whatever their `Kind`; convert to one time zone first. |
 | `SetXDateFormat(format)` | `xaxis.set_major_formatter(DateFormatter(...))` | Date labels, as a `strftime` format such as `%Y-%m-%d`. |
 | `Scatter(x, y, color?, label?)` | `ax.scatter(x, y, ...)` | Scatter chart. |
@@ -100,6 +101,8 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `Violinplot(data, labels?, showMedians?)` | `ax.violinplot(...)` | One violin per array, at X positions 1, 2, …. |
 | `Imshow(data, colorMap?, aspect?)` | `ax.imshow(...)` | 2-D array as image / heatmap (`double[,]`). |
 | `Imshow(data, HeatmapOptions)` | `ax.imshow(...)` | Heatmap with `ColorMap`, `Aspect`, `VMin`/`VMax`, `Interpolation` and `Origin`; returns the `AxesImage` for `Figure.Colorbar`. |
+| `Imshow(ReadOnlyMemory<double> data, rows, cols, HeatmapOptions?)` | `ax.imshow(...)` | Zero-copy heatmap from row-major memory. |
+| `Imshow(PyObject array, HeatmapOptions?)` | `ax.imshow(array)` | Heatmap from any 2-D array-like, such as `NdArray.AsPyObject()`, passed as is. |
 | `BoxPlot(data, labels)` | `ax.boxplot(...)` | Box-and-whisker plot. |
 | `Pie(values, labels, autopct?)` | `ax.pie(...)` | Pie chart with optional percentage labels. |
 | `VLines(x, yMin, yMax, color?, lineWidth?)` | `ax.vlines(...)` | Vertical lines at each x position. |
@@ -280,6 +283,22 @@ fig.Axes.SetYScale("log");
 fig.Axes.SetTitle("Exponential growth (log scale)");
 byte[] png = fig.SaveToPng();
 ```
+
+## Large series
+
+The `double[]` overloads convert each value into a Python float in a list. For large series,
+pass `ReadOnlyMemory<double>` instead: the memory is pinned and handed to Matplotlib as a
+NumPy view, with no per-value conversion.
+
+```csharp
+double[] samples = LoadSamples();          // a million points
+double[] times   = LoadTimes();
+fig.Axes.Plot(times.AsMemory(), samples.AsMemory(), new LineOptions { LineWidth = 0.5 });
+```
+
+The memory stays pinned until the `Figure` is disposed, even if its `Axes` are disposed
+first, so don't change it before then. A `double[,]` passed to `Imshow` is copied once into a
+flat array and then handed over the same way.
 
 ## Python API coverage
 
