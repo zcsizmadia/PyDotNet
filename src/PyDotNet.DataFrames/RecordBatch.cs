@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using PyDotNet.DataFrames.Internal;
@@ -243,7 +244,8 @@ public sealed unsafe class RecordBatch : IDisposable
                 flags[i] = IsNull(validity, index) ? null : IsSet(bits, index);
             }
 
-            return (T?[])(object)flags;
+            // T is bool here, so this reinterprets the array as its own type.
+            return Unsafe.As<T?[]>(flags);
         }
 
         var values = GetColumn<T>(name);

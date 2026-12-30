@@ -124,6 +124,8 @@ PyRuntime.Shutdown();
 | `Rename(IReadOnlyDictionary<string, string>)` | Renames several columns at once. |
 | `DropNulls(params string[] subset)` | Drops rows with a null in `subset`, or in any column. pandas also drops `NaN`; Polars doesn't, as `NaN` isn't null there. |
 | `Unique(params string[] subset)` | Keeps the first of each duplicate row, compared on `subset` or all columns, in order. |
+| `Pivot(index, on, values, aggregate = "first")` | Long to wide: a column per value of `on`. See [Reshaping](#reshaping). |
+| `Melt(idColumns, valueColumns?, variableName, valueName)` | Wide to long (`melt` / `unpivot`). |
 | `WithColumn(name, Series)` | Adds a column, or replaces one, matching rows by position. |
 | `Join(DataFrame other, string on, string how = "inner")` | Joins two DataFrames on a key column, with the backend's own spelling of `how`. |
 | `Join(DataFrame other, string on, DataFrameJoinType how)` | The same, with the join type named rather than spelled. |
@@ -323,6 +325,21 @@ join is `outer` in pandas and `full` in polars, and polars deprecated the pandas
 naming the alternative, rather than producing a wrong answer or an opaque Python error.
 `CrossJoin` is a separate method because a cross join has no key column and both backends
 reject one being supplied.
+
+### Reshaping
+
+`Pivot` spreads one column's values into new columns, and `Melt` folds columns back into rows:
+
+```csharp
+// region | quarter | amount     →     region | q1 | q2
+using var wide = sales.Pivot("region", "quarter", "amount", aggregate: "sum");
+using var tall = wide.Melt(["region"], variableName: "quarter", valueName: "amount");
+```
+
+The backends' own pivots differ, so `Pivot` pins down the result:
+- **Aggregate:** stated explicitly, `first` by default. Use `first`, `last`, `sum`, `mean`, `median`, `min`, `max` or `count`. pandas `pivot_table` would take the mean, and Polars `pivot` refuses duplicate index/column pairs without an aggregate.
+- **Rows and columns:** a flat frame with `index` first, then the new columns. They are named by their value as text, so a year column gives `"2024"`, `"2025"`, and they are sorted. Rows are sorted by `index`.
+- **Missing combinations:** null, and pandas keeps all-null columns too (`dropna=False`), as Polars does.
 
 ### Ordering
 
