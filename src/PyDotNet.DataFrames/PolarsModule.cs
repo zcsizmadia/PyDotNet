@@ -102,15 +102,19 @@ public sealed class PolarsModule : IDisposable
         if (options.Columns is not null) { kwargs["columns"] = options.Columns.ToArray(); }
         if (options.RowLimit is { } limit) { kwargs["n_rows"] = limit; }
 
-        using var dtypes = new PyObjectList(options.ColumnTypes?.Count ?? 0);
-        if (options.ColumnTypes is not null)
+        var columns = options.ColumnTypes?.Keys.ToArray() ?? [];
+        using var dtypes = new PyObjectList(columns.Length);
+        foreach (var column in columns)
         {
-            var overrides = new Dictionary<string, object?>();
-            foreach (var (column, type) in options.ColumnTypes)
+            dtypes.Add(_pl.GetAttr(CsvReadOptions.PolarsTypeName(options.ColumnTypes![column])));
+        }
+
+        if (columns.Length > 0)
+        {
+            var overrides = new Dictionary<string, object?>(columns.Length);
+            for (var i = 0; i < columns.Length; i++)
             {
-                var dtype = _pl.GetAttr(CsvReadOptions.PolarsTypeName(type));
-                dtypes.Add(dtype);
-                overrides[column] = dtype;
+                overrides[columns[i]] = dtypes[i];
             }
 
             kwargs["schema_overrides"] = overrides;
