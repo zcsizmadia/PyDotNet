@@ -631,10 +631,19 @@ internal static unsafe class PyExportRuntime
     {
         try
         {
+            // Arrow data also crosses outside exported methods (PyArrowBridge.Export), where
+            // no module has been loaded yet to define the helper.
             if (_arrowStream == IntPtr.Zero)
             {
-                throw new PyInteropException(
-                    "pydotnet.ArrowStream is not defined in this interpreter: no exported module has been loaded.");
+                EnterHoldingGil();
+                try
+                {
+                    EnsureHelper();
+                }
+                finally
+                {
+                    Monitor.Exit(_sync);
+                }
             }
 
             var args = NativeMethods.PyTuple_New(1);

@@ -1369,6 +1369,20 @@ public sealed class DataFrame : IDisposable
         return PyObject.FromNewReference(module);
     }
 
+    // ── Access ────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Returns the underlying pandas or Polars <c>DataFrame</c>, for calls this wrapper doesn't
+    /// cover, or to hand the frame to another library: PyDotNet.Arrow's
+    /// <c>PyArrowBridge.ImportStream</c> reads it as Apache.Arrow data without copying. It
+    /// shares this frame's lifetime; do not dispose it.
+    /// </summary>
+    public PyObject AsPyObject()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _obj;
+    }
+
     // ── Internal access ───────────────────────────────────────────────────
 
     // Mirrors Series.PyObj. Needed by PyArrowModule to hand the frame to pyarrow, which

@@ -51,7 +51,7 @@ public static unsafe class PyArrowInterop
     public static PyArrowArgument<RecordBatch> ImportRecordBatch(PyObject? value, string argument, bool allowNull) =>
         Lend(ImportRecordBatchCore(value, argument, allowNull));
 
-    private static RecordBatch? ImportRecordBatchCore(PyObject? value, string argument, bool allowNull)
+    internal static RecordBatch? ImportRecordBatchCore(PyObject? value, string argument, bool allowNull)
     {
         if (IsNone(value))
         {
@@ -114,7 +114,16 @@ public static unsafe class PyArrowInterop
             return allowNull ? Lend<IArrowArrayStream>(null) : throw Error(argument, "an Arrow stream", "got None");
         }
 
-        if (NativeMethods.PyObject_HasAttrString(value!.Handle, "__arrow_c_stream__") == 0)
+        return Lend(ImportCheckedStream(value!, argument));
+    }
+
+    /// <summary>
+    /// Imports <paramref name="value"/>'s <c>__arrow_c_stream__</c>. The caller holds the
+    /// GIL, and owns the result.
+    /// </summary>
+    internal static IArrowArrayStream ImportCheckedStream(PyObject value, string argument)
+    {
+        if (NativeMethods.PyObject_HasAttrString(value.Handle, "__arrow_c_stream__") == 0)
         {
             throw Error(
                 argument,
@@ -122,8 +131,20 @@ public static unsafe class PyArrowInterop
                 $"got Python '{PyDotNet.Marshaling.TypeConverter.GetPythonTypeName(value.Handle)}', which has no __arrow_c_stream__");
         }
 
-        return Lend(ImportStreamCore(value, argument));
+        return ImportStreamCore(value, argument);
     }
+
+    /// <summary>
+    /// Exports <paramref name="stream"/> as a <c>pydotnet.ArrowStream</c>, which owns it from
+    /// here. Returns a new reference. The caller holds the GIL.
+    /// </summary>
+    internal static IntPtr ExportOwned(IArrowArrayStream stream) => ToPython(stream);
+
+    /// <summary>
+    /// Exports <paramref name="batch"/> as a <c>pydotnet.ArrowStream</c> of one batch, which
+    /// owns it from here. Returns a new reference. The caller holds the GIL.
+    /// </summary>
+    internal static IntPtr ExportOwned(RecordBatch batch) => ToPython(new SingleBatchStream(batch));
 
     /// <summary>
     /// Hands <paramref name="batch"/> to Python as a <c>pydotnet.ArrowStream</c> of one

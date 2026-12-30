@@ -5,7 +5,7 @@
     <OutputType>Library</OutputType>
     <RootNamespace>PyDotNet.Arrow</RootNamespace>
     <AssemblyName>PyDotNet.Arrow</AssemblyName>
-    <Description>Apache Arrow for PyDotNet exports: C# methods exported to Python take and return Apache.Arrow record batches and streams, exchanged with pyarrow, Polars and pandas without copying.</Description>
+    <Description>Apache Arrow for PyDotNet: exported C# methods take and return Apache.Arrow record batches and streams, and embedding code exchanges them with pyarrow, Polars and pandas through PyArrowBridge, without copying.</Description>
     <PackageTags>python;arrow;apache-arrow;pyarrow;polars;pandas;interop;dotnet;zero-copy</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
