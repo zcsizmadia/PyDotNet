@@ -24,6 +24,11 @@ previously published version, and the build fails on an unintended breaking API 
   `ForwardMany` or `ForwardDict` inside `torch.inference_mode()`. `TorchScope` holds
   `NoGrad`, `InferenceMode` or `Autocast` for a block, checked to end on its own thread, and
   `TorchDevice` reports CUDA/MPS availability and memory. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
+- **Matplotlib: more plot options.** `LineOptions` (markers, marker size, line width,
+  alpha), `BarOptions` (`Bottom` for stacked bars, `Width`) and `ErrorBarOptions` (`XErr`,
+  `CapSize`) overloads of `Plot`, `Bar` and `ErrorBar`; `Axes.Stackplot` and `Violinplot`;
+  `SetXTicks`/`SetYTicks` with labels and rotation, and `RotateXTickLabels`; and
+  `Figure.Call`/`Axes.Call` for any method the wrappers don't cover. ([#210](https://github.com/zcsizmadia/PyDotNet/issues/210))
 
 - **NumPy: generators, linear algebra and files.** `np.Random.CreateGenerator(seed)` returns
   a `NumpyRandomGenerator` (`numpy.random.Generator`) with its own state; `np.Linalg` has
