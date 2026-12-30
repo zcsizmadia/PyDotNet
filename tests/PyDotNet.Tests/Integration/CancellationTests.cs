@@ -8,6 +8,27 @@ namespace PyDotNet.Tests.Integration;
 /// </summary>
 public sealed class CancellationTests
 {
+    /// <summary>
+    /// Waits for the coroutine to have taken its first step. Cancelling an asyncio task
+    /// before then skips its body altogether, finally blocks included, which is right but
+    /// not what these tests are about. A loaded CI runner can take well over a second.
+    /// </summary>
+    private static async Task WaitUntilStartedAsync(PyInterpreter interp, string flag)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var started = interp.Evaluate(flag);
+            if (started.As<bool>())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        throw new TimeoutException($"The coroutine didn't start within 30 s ({flag} stayed False).");
+    }
     [Test]
     public async Task CallAsync_CancellationRunsPythonFinallyBlock()
     {
@@ -33,16 +54,7 @@ public sealed class CancellationTests
         using var cts = new CancellationTokenSource();
         var operation = function.CallAsync([], cts.Token);
 
-        for (var i = 0; i < 100; i++)
-        {
-            using var started = interp.Evaluate("_pydotnet_cancel_started");
-            if (started.As<bool>())
-            {
-                break;
-            }
-
-            await Task.Delay(10);
-        }
+        await WaitUntilStartedAsync(interp, "_pydotnet_cancel_started");
 
         cts.Cancel();
         await Assert.That(async () => await operation).Throws<OperationCanceledException>();
@@ -80,16 +92,7 @@ public sealed class CancellationTests
         using var cts = new CancellationTokenSource();
         var operation = function.CallAsync<int>([], cts.Token);
 
-        for (var i = 0; i < 100; i++)
-        {
-            using var started = interp.Evaluate("_pydotnet_handles_started");
-            if (started.As<bool>())
-            {
-                break;
-            }
-
-            await Task.Delay(10);
-        }
+        await WaitUntilStartedAsync(interp, "_pydotnet_handles_started");
 
         cts.Cancel();
 
