@@ -102,6 +102,70 @@ float[] g = grad.ToArray<float>();
 
 `Backward()` propagates gradients from a scalar tensor. `Grad` returns `null` until `Backward()` has been called on a downstream scalar. `HasGrad` is a cheaper check that avoids constructing the gradient tensor object.
 
+## Running a model
+
+`TorchModel` loads a trained model and runs it.
+
+```csharp
+using var model = TorchModel.LoadExported(interp, "model.pt2", device: TorchDevice.GetDefaultDevice(interp));
+using var input  = PyTorchTensor.FromArray(interp, pixels, [1, 3, 224, 224]);
+using var logits = model.Forward(input);
+```
+
+Ways to get one:
+
+| Member | What it loads |
+|---|---|
+| `TorchModel.LoadExported(interp, path, device?)` | A `torch.export` program saved with `torch.export.save` (`.pt2`), PyTorch's deployment format. Its train/eval behaviour is fixed at export time, so export from a model in eval mode; `Eval()` isn't supported on it. |
+| `TorchModel.LoadTorchScript(interp, path, device?)` | A TorchScript file, on torch versions that still have `torch.jit.load`. TorchScript has been removed from current torch (2.16 has no `torch.jit.load`); there this throws `NotSupportedException`. Re-export the model with `torch.export`. |
+| `TorchModel.FromPyObject(module)` | A `torch.nn.Module` built in Python, such as one from a model library. Follow it with `LoadStateDict(path)` to load weights and `Eval()` to switch dropout and batch norm to inference behaviour. |
+
+`LoadStateDict` uses `torch.load(path, weights_only=True)`, which refuses pickled code, so an
+untrusted weights file can't run anything.
+
+Running it:
+
+| Member | Returns |
+|---|---|
+| `Forward(params PyTorchTensor[])` | The single tensor output; throws `InvalidOperationException` if the model returns something else. |
+| `ForwardMany(...)` | The tensors of a tuple or list output, in order. |
+| `ForwardDict(...)` | The tensors of a dict output, by key. |
+| `Call(params object?[])` | The raw result, for any other output or non-tensor arguments. |
+| `To(device)` / `Eval()` | Move the model; switch to inference behaviour. Both return the model. |
+
+Each forward pass runs inside `torch.inference_mode()` by default, entered and exited within
+the call, so no autograd graph is recorded. Tensors from it can't be used in autograd later;
+set `UseInferenceMode = false` if you need that. Dispose the model and every tensor it
+returns: GPU memory is released only when they are disposed or collected.
+
+### Scopes
+
+`TorchScope` holds a torch mode for a block of your own tensor code:
+
+```csharp
+using (TorchScope.NoGrad(interp)) { /* no autograd graph */ }
+using (TorchScope.InferenceMode(interp)) { /* no_grad, with less bookkeeping */ }
+using (TorchScope.Autocast(interp, "cuda", TensorDataType.Float16)) { /* mixed precision */ }
+```
+
+Torch keeps these modes per thread. A scope affects only the thread that created it and must
+be disposed on that thread, so don't `await` inside its `using` block; disposing on another
+thread throws `InvalidOperationException`.
+
+### Devices
+
+| `TorchDevice` member | Description |
+|---|---|
+| `IsCudaAvailable(interp)` / `CudaDeviceCount(interp)` | CUDA GPUs. |
+| `IsMpsAvailable(interp)` | Apple's Metal backend. |
+| `GetDefaultDevice(interp)` | `cuda`, then `mps`, then `cpu`. |
+| `Synchronize(interp)` | Wait for queued CUDA work, for timing. |
+| `EmptyCache(interp)` | Return cached, unused GPU memory to the driver; dispose tensors first. |
+| `CudaMemoryAllocated(interp, device)` / `CudaMemoryReserved(...)` | Bytes in live tensors / held by the caching allocator. |
+
+Without CUDA, the CUDA members report `false` or zero and the housekeeping calls do nothing,
+so the same code runs on CPU-only machines.
+
 ## API reference
 
 ### `PyTorchTensor`
