@@ -167,6 +167,17 @@ public sealed class ToRecordsTests
     }
 
     [Test]
+    public async Task TwoColumnsMatchingOneMember_IsAnError_UnlessOneIsExact()
+    {
+        var ex = await Assert.That(() => Read<Whole>("pl.DataFrame({'sco_re': [1], 'SCORE': [2]})"))
+            .Throws<InvalidOperationException>();
+        await Assert.That(ex!.Message).Contains("Both 'sco_re' and 'SCORE' match 'Score'");
+
+        var exact = Read<Whole>("pl.DataFrame({'sco_re': [1], 'Score': [2]})");
+        await Assert.That(exact[0].Score).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task UnsatisfiableConstructor_NamesTheMissingParameter()
     {
         var ex = await Assert.That(() => Read<NeedsAge>("pl.DataFrame({'name': ['a']})")).Throws<InvalidOperationException>();

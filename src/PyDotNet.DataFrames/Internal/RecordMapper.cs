@@ -184,19 +184,16 @@ internal static class RecordMapper
 
         var key = Normalize(member);
         ColumnInfo? found = null;
-        foreach (var column in schema)
+        foreach (var column in schema.Where(c => Normalize(c.Name) == key))
         {
-            if (Normalize(column.Name) == key)
+            if (found is not null)
             {
-                if (found is not null)
-                {
-                    throw new InvalidOperationException(
-                        $"Both '{found.Value.Name}' and '{column.Name}' match '{member}'. Rename one, or "
-                        + "select the columns you need first.");
-                }
-
-                found = column;
+                throw new InvalidOperationException(
+                    $"Both '{found.Value.Name}' and '{column.Name}' match '{member}'. Rename one, or "
+                    + "select the columns you need first.");
             }
+
+            found = column;
         }
 
         return found;
