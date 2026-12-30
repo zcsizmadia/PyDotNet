@@ -43,9 +43,8 @@ public abstract class DataFrameRecordMaterializer<T>
 
         foreach (var batch in reader)
         {
-            var view = new RecordBatchView(plan, batch, rowsBefore);
-            ReadBatch(view, records);
-            rowsBefore += view.RowCount;
+            ReadBatch(new RecordBatchView(plan, batch, rowsBefore), records);
+            rowsBefore += batch.RowCount;
         }
 
         return records;

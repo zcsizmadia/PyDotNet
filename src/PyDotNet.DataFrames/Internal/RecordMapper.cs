@@ -126,17 +126,14 @@ internal static class RecordMapper
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .OrderBy(p => Depth(type, p.DeclaringType)))
+        var settable = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .OrderBy(p => Depth(type, p.DeclaringType))
+            .Where(p => p.GetSetMethod() is not null && p.GetIndexParameters().Length == 0 && Usable(p.PropertyType))
+            .Where(p => seen.Add(p.Name));
+        foreach (var property in settable)
         {
-            if (property.GetSetMethod() is not null
-                && property.GetIndexParameters().Length == 0
-                && Usable(property.PropertyType)
-                && seen.Add(property.Name))
-            {
-                members.Add(new RecordMember(property.Name, property.PropertyType, -1));
-                properties.Add(property);
-            }
+            members.Add(new RecordMember(property.Name, property.PropertyType, -1));
+            properties.Add(property);
         }
 
         return (new RecordShape(type, constructors.Length, members), constructors, [.. properties]);

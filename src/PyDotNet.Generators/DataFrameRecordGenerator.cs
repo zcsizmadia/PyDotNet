@@ -171,9 +171,22 @@ public sealed class DataFrameRecordGenerator : IIncrementalGenerator
         source.Append("    internal sealed class ").Append(className).Append(" : ").Append(Api)
             .Append("DataFrameRecordMaterializer<").Append(type).Append(">\n    {\n");
 
-        // The shape.
+        EmitShape(source, className, type, constructors.Count, members);
+        EmitReadBatch(source, symbol, type, constructors, members, required);
+        EmitAccessors(source, symbol, type, constructors, members, required);
+
+        source.Append("    }\n\n");
+    }
+
+    private static void EmitShape(
+        StringBuilder source,
+        string className,
+        string type,
+        int constructorCount,
+        List<(string Name, ITypeSymbol Type, int Constructor, IPropertySymbol? Property)> members)
+    {
         source.Append("        public ").Append(className).Append("()\n            : base(new ").Append(Api)
-            .Append("RecordShape(typeof(").Append(type).Append("), ").Append(constructors.Count)
+            .Append("RecordShape(typeof(").Append(type).Append("), ").Append(constructorCount)
             .Append(", new ").Append(Api).Append("RecordMember[]\n            {\n");
         foreach (var member in members)
         {
@@ -183,34 +196,37 @@ public sealed class DataFrameRecordGenerator : IIncrementalGenerator
         }
 
         source.Append("            }))\n        {\n        }\n\n");
+    }
 
-        // ReadBatch: properties are read once, constructor parameters per constructor.
+    /// <summary>ReadBatch: properties are read once, constructor parameters per constructor.</summary>
+    private static void EmitReadBatch(
+        StringBuilder source,
+        INamedTypeSymbol symbol,
+        string type,
+        List<IMethodSymbol> constructors,
+        List<(string Name, ITypeSymbol Type, int Constructor, IPropertySymbol? Property)> members,
+        bool required)
+    {
         source.Append("        protected override void ReadBatch(").Append(Api)
             .Append("RecordBatchView batch, global::System.Collections.Generic.List<").Append(type)
             .Append("> records)\n        {\n");
 
-        for (var i = 0; i < members.Count; i++)
+        foreach (var i in Enumerable.Range(0, members.Count).Where(i => members[i].Property is not null))
         {
-            if (members[i].Property is not null)
-            {
-                source.Append("            var m").Append(i).Append(" = ").Append(Read(members[i].Type, i)).Append(";\n");
-            }
+            source.Append("            var m").Append(i).Append(" = ").Append(Read(members[i].Type, i)).Append(";\n");
         }
 
         source.Append("            switch (batch.Constructor)\n            {\n");
         for (var k = 0; k < constructors.Count; k++)
         {
             source.Append("                case ").Append(k).Append(":\n                {\n");
-            var arguments = new List<string>();
-            for (var i = 0; i < members.Count; i++)
+            var parameters = Enumerable.Range(0, members.Count).Where(i => members[i].Constructor == k).ToList();
+            foreach (var i in parameters)
             {
-                if (members[i].Constructor == k)
-                {
-                    source.Append("                    var m").Append(i).Append(" = ").Append(Read(members[i].Type, i)).Append("!;\n");
-                    arguments.Add(Value(members[i].Type, i));
-                }
+                source.Append("                    var m").Append(i).Append(" = ").Append(Read(members[i].Type, i)).Append("!;\n");
             }
 
+            var arguments = parameters.Select(i => Value(members[i].Type, i));
             var useAccessor = required && !SetsRequiredMembers(constructors[k]);
             var create = useAccessor
                 ? $"Construct{k}({string.Join(", ", arguments)})"
@@ -231,33 +247,35 @@ public sealed class DataFrameRecordGenerator : IIncrementalGenerator
         }
 
         source.Append("                }\n            }\n        }\n");
+    }
 
-        // UnsafeAccessors.
-        for (var k = 0; k < constructors.Count; k++)
+    /// <summary>The <c>UnsafeAccessor</c>s for constructors C# won't call and for <see langword="init"/> setters.</summary>
+    private static void EmitAccessors(
+        StringBuilder source,
+        INamedTypeSymbol symbol,
+        string type,
+        List<IMethodSymbol> constructors,
+        List<(string Name, ITypeSymbol Type, int Constructor, IPropertySymbol? Property)> members,
+        bool required)
+    {
+        foreach (var k in Enumerable.Range(0, constructors.Count).Where(k => required && !SetsRequiredMembers(constructors[k])))
         {
-            if (required && !SetsRequiredMembers(constructors[k]))
-            {
-                source.Append("\n        [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)]\n")
-                    .Append("        private static extern ").Append(type).Append(" Construct").Append(k).Append('(')
-                    .Append(string.Join(", ", constructors[k].Parameters.Select((p, j) => $"{TypeOf(p.Type)} p{j}")))
-                    .Append(");\n");
-            }
+            source.Append("\n        [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)]\n")
+                .Append("        private static extern ").Append(type).Append(" Construct").Append(k).Append('(')
+                .Append(string.Join(", ", constructors[k].Parameters.Select((p, j) => $"{TypeOf(p.Type)} p{j}")))
+                .Append(");\n");
         }
 
-        for (var i = 0; i < members.Count; i++)
+        foreach (var i in Enumerable.Range(0, members.Count).Where(i => members[i].Property?.SetMethod?.IsInitOnly == true))
         {
-            if (members[i].Property is { } property && property.SetMethod!.IsInitOnly)
-            {
-                var target = property.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                source.Append("\n        [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = ")
-                    .Append(Literal(property.SetMethod.MetadataName)).Append(")]\n")
-                    .Append("        private static extern void Set").Append(i).Append('(')
-                    .Append(symbol.IsValueType ? "ref " : string.Empty).Append(target).Append(" target, ")
-                    .Append(TypeOf(property.Type)).Append(" value);\n");
-            }
+            var property = members[i].Property!;
+            var target = property.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.Append("\n        [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = ")
+                .Append(Literal(property.SetMethod!.MetadataName)).Append(")]\n")
+                .Append("        private static extern void Set").Append(i).Append('(')
+                .Append(symbol.IsValueType ? "ref " : string.Empty).Append(target).Append(" target, ")
+                .Append(TypeOf(property.Type)).Append(" value);\n");
         }
-
-        source.Append("    }\n\n");
     }
 
     private static void EmitRows(
@@ -338,19 +356,15 @@ public sealed class DataFrameRecordGenerator : IIncrementalGenerator
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var t = symbol; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
         {
-            foreach (var property in t.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!property.IsStatic
-                    && !property.IsIndexer
-                    && property.DeclaredAccessibility == Accessibility.Public
-                    && property.SetMethod is { DeclaredAccessibility: Accessibility.Public }
-                    && property.RefKind == RefKind.None
-                    && Usable(property.Type)
-                    && seen.Add(property.Name))
-                {
-                    result.Add(property);
-                }
-            }
+            var candidates = t.GetMembers().OfType<IPropertySymbol>().Where(property =>
+                !property.IsStatic
+                && !property.IsIndexer
+                && property.DeclaredAccessibility == Accessibility.Public
+                && property.SetMethod is { DeclaredAccessibility: Accessibility.Public }
+                && property.RefKind == RefKind.None
+                && Usable(property.Type));
+
+            result.AddRange(candidates.Where(property => seen.Add(property.Name)));
         }
 
         return result;
