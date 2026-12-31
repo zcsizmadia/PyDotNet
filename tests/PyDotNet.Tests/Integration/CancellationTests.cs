@@ -69,6 +69,46 @@ public sealed class CancellationTests
             .Because("the finally block should run when the coroutine is cancelled");
     }
 
+    // #264: the token's callback and AttachFuture can both cancel the same call when the token
+    // fires while the future is being attached. That race is timing-dependent, so this asks
+    // the host's operation to cancel again once the coroutine is in its finally block: the
+    // second request must not land in the block's await and cut the cleanup short.
+    [Test]
+    public async Task CancellingAnOperationTwice_StillRunsItsFinallyBlockToTheEnd()
+    {
+        await PythonEnvironment.SkipIfUnavailableAsync();
+
+        using var interp = PyRuntime.CreateInterpreter();
+        interp.Execute("""
+            import asyncio
+            _pydotnet_twice_started = False
+            _pydotnet_twice_cleaning = False
+            _pydotnet_twice_finally = False
+            async def _pydotnet_twice():
+                global _pydotnet_twice_started, _pydotnet_twice_cleaning, _pydotnet_twice_finally
+                _pydotnet_twice_started = True
+                try:
+                    await asyncio.sleep(60)
+                finally:
+                    _pydotnet_twice_cleaning = True
+                    await asyncio.sleep(0.5)   # cleanup that itself awaits
+                    _pydotnet_twice_finally = True
+            # An id no .NET operation has, so the completion pump ignores it.
+            _pydotnet_twice_op = _pydotnet_async_host.submit(-264, _pydotnet_twice())
+            """);
+
+        await WaitUntilStartedAsync(interp, "_pydotnet_twice_started");
+        interp.Execute("_pydotnet_twice_op.cancel()");
+        await WaitUntilStartedAsync(interp, "_pydotnet_twice_cleaning");
+        interp.Execute("_pydotnet_twice_op.cancel()");
+        await WaitUntilStartedAsync(interp, "_pydotnet_twice_op.task.done()");
+
+        using var value = interp.Evaluate("_pydotnet_twice_finally");
+        await Assert.That(value.As<bool>())
+            .IsTrue()
+            .Because("a second cancel request must not interrupt the coroutine's cleanup");
+    }
+
     [Test]
     public async Task CallAsync_ACoroutineThatHandlesTheCancellation_ReturnsItsResult()
     {

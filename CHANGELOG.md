@@ -349,7 +349,9 @@ member, only the dropped `net8.0` target. What to check:
   of `CallAsync` / `EvaluateAsync` completed the .NET task at once, while the coroutine's
   `except CancelledError` and `finally` blocks were still running, and shutdown didn't wait for
   them either, contrary to the docs. Each call now runs as an asyncio task, and its .NET task
-  completes when the coroutine has finished. Shutdown gives cancelled coroutines five seconds to
+  completes when the coroutine has finished. The asyncio task is cancelled once, however many
+  times .NET asks, so a second request can't interrupt the cleanup it started
+  ([#264](https://github.com/zcsizmadia/PyDotNet/issues/264)). Shutdown gives cancelled coroutines five seconds to
   clean up and then abandons them, so a coroutine that ignores cancellation can't hang it. An
   operation cancelled by shutdown now completes cancelled rather than with a `PythonException`
   for `CancelledError`. ([#212](https://github.com/zcsizmadia/PyDotNet/issues/212))
