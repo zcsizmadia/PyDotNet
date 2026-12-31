@@ -115,24 +115,21 @@ public sealed class PivotMeltTests
         ("count", "1,null,0;null,1,1"),
     ];
 
-    private const string NullFrameSetup = """
-        import math as _pdn_math
-        _pdn_null_rows = dict(k=[1, 1, 2, 3, 3], c=["a", "a", "b", "a", "b"], v=[None, 5.0, 3.0, None, 4.0])
+    // Expressions, not statements: the pandas and Polars tests run in parallel, and nothing
+    // is defined in __main__ for them to share or for other suites to find.
+    private const string NullRows =
+        "dict(k=[1, 1, 2, 3, 3], c=['a', 'a', 'b', 'a', 'b'], v=[None, 5.0, 3.0, None, 4.0])";
 
-        def _pdn_cells(frame):
-            def cell(value):
-                if value is None or (isinstance(value, float) and _pdn_math.isnan(value)):
-                    return "null"
-                return f"{float(value):g}"
-            return ";".join(",".join(cell(v) for v in list(frame[c])) for c in ("a", "b"))
-        """;
+    // A cell is "null" for None or NaN (v != v), else its value; columns a and b, by ';'.
+    private const string Cells =
+        "lambda frame: ';'.join(','.join('null' if v is None or v != v else f'{float(v):g}' "
+        + "for v in list(frame[c])) for c in ('a', 'b'))";
 
-    private static async Task CheckPivotNulls(PyInterpreter interp, string frameExpression)
+    private static async Task CheckPivotNulls(PyInterpreter interp, string module)
     {
-        interp.Execute(NullFrameSetup);
-        using var raw = interp.Evaluate(frameExpression);
+        using var raw = interp.Evaluate($"__import__('{module}').DataFrame({NullRows})");
         using var frame = DataFrame.FromPyObject(raw);
-        using var cells = interp.Evaluate("_pdn_cells");
+        using var cells = interp.Evaluate(Cells);
         foreach (var (aggregate, expected) in NullCases)
         {
             using var pivoted = frame.Pivot("k", "c", "v", aggregate);
@@ -146,7 +143,7 @@ public sealed class PivotMeltTests
     {
         await PythonEnvironment.SkipIfPolarsUnavailableAsync();
         using var interp = PyRuntime.CreateInterpreter();
-        await CheckPivotNulls(interp, "__import__('polars').DataFrame(_pdn_null_rows)");
+        await CheckPivotNulls(interp, "polars");
     }
 
     [Test]
@@ -154,6 +151,6 @@ public sealed class PivotMeltTests
     {
         await PythonEnvironment.SkipIfPandasUnavailableAsync();
         using var interp = PyRuntime.CreateInterpreter();
-        await CheckPivotNulls(interp, "__import__('pandas').DataFrame(_pdn_null_rows)");
+        await CheckPivotNulls(interp, "pandas");
     }
 }

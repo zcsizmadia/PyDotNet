@@ -355,8 +355,9 @@ public sealed class NumpyExtendedTests
         await Assert.That(broadcasted.IsContiguous).IsTrue();
         await Assert.That(broadcasted.ToArray<double>()).IsEquivalentTo([1.0, 2.0, 3.0]);
 
-        interp.Execute("import numpy as _np\n_pdn_ro = _np.arange(4, dtype=_np.int64)\n_pdn_ro.setflags(write=False)");
-        using var raw = interp.Evaluate("_pdn_ro");
+        // One expression, so nothing is left behind in __main__.
+        using var raw = interp.Evaluate(
+            "(lambda a: (a.setflags(write=False), a)[1])(__import__('numpy').arange(4, dtype='int64'))");
         using var readOnly = NdArray.FromPyObject(raw);
         await Assert.That(readOnly.ToArray<long>()).IsEquivalentTo([0L, 1L, 2L, 3L]);
     }
