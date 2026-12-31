@@ -18,8 +18,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
-- **Reverse hosting: the `pydotnet` wheel.** `python/build_wheel.py` builds a `py3-none-any`
-  wheel carrying the loader and PyDotNet's managed files, built for .NET 10 and set to roll
+- **Reverse hosting: the `pydotnet-host` wheel.** `pip install pydotnet-host`, then
+  `import pydotnet` (the name `pydotnet` on PyPI belongs to an unrelated project). Each release
+  publishes it to PyPI through trusted publishing and attaches it to the GitHub release.
+  `python/build_wheel.py` builds the `py3-none-any`
+  wheel, carrying the loader and PyDotNet's managed files, built for .NET 10 and set to roll
   forward to the newest .NET installed. The loader now finds `hostfxr` itself, where the
   `dotnet` host looks (`DOTNET_ROOT`, `dotnet` on `PATH`, the registered install location,
   the default folder), so no native file ships. CI installs the wheel into a venv and runs the

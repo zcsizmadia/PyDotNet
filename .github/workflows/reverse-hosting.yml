@@ -116,7 +116,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           vpy="$RUNNER_TEMP/venv/bin/python"
           [ -x "$RUNNER_TEMP/venv/Scripts/python.exe" ] && vpy="$RUNNER_TEMP/venv/Scripts/python.exe"
-          "$vpy" -m pip install --disable-pip-version-check "$RUNNER_TEMP"/dist/pydotnet-*-py3-none-any.whl
+          "$vpy" -m pip install --disable-pip-version-check "$RUNNER_TEMP"/dist/pydotnet_host-*-py3-none-any.whl
 
           # The tests run from outside the checkout, with no PYDOTNET_EMBEDDING_DIR, so they
           # import the installed package and start the runtime files the wheel carries.
