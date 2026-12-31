@@ -21,12 +21,13 @@ internal sealed class AsyncioHost : IDisposable
             # concurrent.futures.Future from run_coroutine_threadsafe, which reports itself
             # cancelled the moment cancel() is called, this completes only when the task has
             # finished: after the coroutine's except CancelledError and finally blocks.
-            __slots__ = ("loop", "task", "error")
+            __slots__ = ("loop", "task", "error", "cancelled")
 
             def __init__(self, loop):
                 self.loop = loop
                 self.task = None
                 self.error = None
+                self.cancelled = False
 
             def cancel(self):
                 # Queued behind the start callback, which submit queued first, so the task
@@ -34,7 +35,12 @@ internal sealed class AsyncioHost : IDisposable
                 self.loop.call_soon_threadsafe(self._cancel_on_loop)
 
             def _cancel_on_loop(self):
-                if self.task is not None:
+                # Once only. .NET can ask twice: the token's callback and AttachFuture both
+                # cancel when the token fires while the future is being attached, and Stop
+                # cancels again. A second task.cancel() would land in the coroutine's except
+                # or finally block and cut its cleanup short (#264).
+                if self.task is not None and not self.cancelled:
+                    self.cancelled = True
                     self.task.cancel()
 
             def result(self):
