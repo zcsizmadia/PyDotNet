@@ -134,7 +134,9 @@ public sealed class PyDotNetOptions
     /// <summary>
     /// The lowest level forwarded when <see cref="ForwardPythonLogging"/> is on. Defaults to
     /// <c>Information</c> (Python's <c>INFO</c>). Python's root logger is lowered to this
-    /// level if it is higher; the host's logging filters still apply on top.
+    /// level if it is higher, and put back at shutdown; meanwhile other root handlers without
+    /// a level of their own see the lower levels too. The host's logging filters still apply
+    /// on top. <c>Trace</c> makes Python build every record of every library.
     /// </summary>
     public LogLevel PythonLoggingMinimumLevel { get; set; } = LogLevel.Information;
 

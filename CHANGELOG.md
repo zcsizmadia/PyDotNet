@@ -291,6 +291,28 @@ previously published version, and the build fails on an unintended breaking API 
   `typing_extensions`. CI now runs `mypy --strict` over a generated stub for 3.11 and 3.14,
   checks that `PyDotNet.Embedding` references nothing but `PyDotNet`, and tests that a
   NumPy array reaches a `Span<T>` at its own address.
+- **Torch: one cancelled `TorchBatcher` request failed its whole batch.** A caller that
+  cancelled while its request was already gathered, and then disposed its input as the
+  documented pattern does, made the batch's `torch.stack` throw `ObjectDisposedException` for
+  every other caller. The batcher now holds its own reference to each input until its batch
+  has run, so an input may be disposed as soon as its task completes. `PyTorchTensor.Stack`
+  and `Cat` also no longer leak the tensors already listed when a later one is disposed.
+- **DataFrames: `Pivot` gave different results on pandas and Polars when values were null.**
+  Polars counted null rows, took a null as `first`, and filled combinations with no rows with
+  `0` for `sum` and `count`. Both backends now follow pandas' `pivot_table`: nulls are
+  skipped, a missing combination is null, and an all-null group is null (`0` for `sum` and
+  `count`).
+- **NumPy: `NdArray.ToArray<T>()` threw on read-only contiguous arrays**, such as a broadcast
+  to `(1, n)`, `np.frombuffer`, or an array with `writeable=False`: NumPy won't export those
+  over DLPack. They are now copied, as strided views already were.
+- **Hosting: forwarding Python logging left the root logger lowered.** The level `Install`
+  lowered the root logger to is now put back when the host stops, unless something else
+  changed it in between.
+- **DataFrames: a cancelled `LazyFrame.CollectAsync` leaked its result.** The query can't be
+  stopped once running; the frame it collects after the caller gave up is now disposed.
+- **Doc samples:** the `PyDotNet.Arrow.PyArrowBridge` remarks disposed `df.AsPyObject()`, a
+  reference borrowed from the frame; the `TorchBatcher` remarks passed a shape as separate
+  arguments to `FromArray`.
 - **`DLPackTensor.From` leaked the capsule it imported from.** The `dltensor` capsule was
   never released, and wasn't renamed `used_dltensor` as the DLPack protocol requires of a
   consumer. It is now marked used and released, and the producer frees the tensor when the

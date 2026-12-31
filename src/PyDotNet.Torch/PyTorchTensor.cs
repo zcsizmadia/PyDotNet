@@ -1326,11 +1326,15 @@ public sealed class PyTorchTensor : PyTensor
 
         try
         {
-            var pyList = NativeMethods.PyList_New(tensors.Length);
-            for (int i = 0; i < tensors.Length; i++)
+            // Every handle first: a disposed tensor throws here, before the list holds
+            // references that nothing would release.
+            var handles = Array.ConvertAll(tensors, tensor => tensor.Handle);
+            var pyList = NativeMethods.PyList_New(handles.Length);
+            if (pyList == IntPtr.Zero) { PythonException.ThrowIfPythonErrorOccurred(); }
+            for (int i = 0; i < handles.Length; i++)
             {
-                NativeMethods.Py_IncRef(tensors[i].Handle);
-                _ = NativeMethods.PyList_SetItem(pyList, i, tensors[i].Handle); // steals ref
+                NativeMethods.Py_IncRef(handles[i]);
+                _ = NativeMethods.PyList_SetItem(pyList, i, handles[i]); // steals ref
             }
 
             // args = (tensor_list,)
@@ -1502,6 +1506,18 @@ public sealed class PyTorchTensor : PyTensor
         }
 
         NativeMethods.Py_DecRef(result);
+    }
+
+    /// <summary>
+    /// A second <see cref="PyTorchTensor"/> over the same Python tensor, holding its own
+    /// reference: disposing either leaves the other usable.
+    /// </summary>
+    internal PyTorchTensor Share()
+    {
+        using var gil = new GilScope();
+        var handle = Handle;
+        NativeMethods.Py_IncRef(handle);
+        return new PyTorchTensor(handle, Device, DataType, [.. Shape]);
     }
 
     private static PyTorchTensor NewTensor(IntPtr handle)

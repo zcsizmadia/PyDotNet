@@ -99,4 +99,61 @@ public sealed class PivotMeltTests
         await Assert.That(() => sales.Pivot("region", "quarter", "amount", "average"))
             .Throws<ArgumentException>();
     }
+
+    // Each aggregate over k=[1,1,2,3,3], c=[a,a,b,a,b], v=[null,5,3,null,4], as the a and b
+    // columns, k=1..3 each: nulls are skipped, a missing combination is null, and an all-null
+    // group is null, or 0 for sum and count. pandas' pivot_table semantics, on both backends.
+    private static readonly (string Aggregate, string Cells)[] NullCases =
+    [
+        ("first", "5,null,null;null,3,4"),
+        ("last", "5,null,null;null,3,4"),
+        ("sum", "5,null,0;null,3,4"),
+        ("mean", "5,null,null;null,3,4"),
+        ("median", "5,null,null;null,3,4"),
+        ("min", "5,null,null;null,3,4"),
+        ("max", "5,null,null;null,3,4"),
+        ("count", "1,null,0;null,1,1"),
+    ];
+
+    private const string NullFrameSetup = """
+        import math as _pdn_math
+        _pdn_null_rows = dict(k=[1, 1, 2, 3, 3], c=["a", "a", "b", "a", "b"], v=[None, 5.0, 3.0, None, 4.0])
+
+        def _pdn_cells(frame):
+            def cell(value):
+                if value is None or (isinstance(value, float) and _pdn_math.isnan(value)):
+                    return "null"
+                return f"{float(value):g}"
+            return ";".join(",".join(cell(v) for v in list(frame[c])) for c in ("a", "b"))
+        """;
+
+    private static async Task CheckPivotNulls(PyInterpreter interp, string frameExpression)
+    {
+        interp.Execute(NullFrameSetup);
+        using var raw = interp.Evaluate(frameExpression);
+        using var frame = DataFrame.FromPyObject(raw);
+        using var cells = interp.Evaluate("_pdn_cells");
+        foreach (var (aggregate, expected) in NullCases)
+        {
+            using var pivoted = frame.Pivot("k", "c", "v", aggregate);
+            using var text = cells.Call(pivoted.AsPyObject());
+            await Assert.That($"{aggregate}: {text.As<string>()}").IsEqualTo($"{aggregate}: {expected}");
+        }
+    }
+
+    [Test]
+    public async Task Polars_Pivot_NullsAndMissingCombinations_MatchPandas()
+    {
+        await PythonEnvironment.SkipIfPolarsUnavailableAsync();
+        using var interp = PyRuntime.CreateInterpreter();
+        await CheckPivotNulls(interp, "__import__('polars').DataFrame(_pdn_null_rows)");
+    }
+
+    [Test]
+    public async Task Pandas_Pivot_NullsAndMissingCombinations()
+    {
+        await PythonEnvironment.SkipIfPandasUnavailableAsync();
+        using var interp = PyRuntime.CreateInterpreter();
+        await CheckPivotNulls(interp, "__import__('pandas').DataFrame(_pdn_null_rows)");
+    }
 }

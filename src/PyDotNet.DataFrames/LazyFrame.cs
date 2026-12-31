@@ -162,12 +162,32 @@ public sealed class LazyFrame : IDisposable
     /// <summary>
     /// Runs the query on a thread-pool thread and returns the result, keeping the caller's
     /// thread free. <paramref name="cancellationToken"/> is checked before the query starts;
-    /// a query already running can't be stopped and completes in the background.
+    /// a query already running can't be stopped and completes in the background, and its
+    /// result, which nobody will receive, is disposed.
     /// </summary>
     public Task<DataFrame> CollectAsync(bool streaming = false, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return Task.Run(() => Collect(streaming), cancellationToken).WaitAsync(cancellationToken);
+        return WaitForCollect(Task.Run(() => Collect(streaming), cancellationToken), cancellationToken);
+    }
+
+    private static async Task<DataFrame> WaitForCollect(Task<DataFrame> collect, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await collect.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller has stopped waiting; the query hasn't stopped running. Release what it
+            // collects, once it does, rather than leaving a frame of any size to a finalizer.
+            _ = collect.ContinueWith(
+                static task => task.Result.Dispose(),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
     }
 
     /// <summary>

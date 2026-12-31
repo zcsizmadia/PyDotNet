@@ -149,7 +149,7 @@ public sealed class PythonLoggingTests
     }
 
     [Test]
-    public async Task Stopping_RemovesTheHandler_AndStopsForwarding()
+    public async Task Stopping_RemovesTheHandler_RestoresTheRootLevel_AndStopsForwarding()
     {
         RequirePython();
 
@@ -160,16 +160,23 @@ public sealed class PythonLoggingTests
             var provider = new CapturingProvider();
             using var host = BuildHost(provider, options => options.InitializeOnStartup = false);
 
-            await host.StartAsync();
             using var interpreter = PyRuntime.CreateInterpreter();
+            interpreter.Execute("import logging; logging.getLogger().setLevel(logging.WARNING)");
+
+            await host.StartAsync();
             using var before = interpreter.Evaluate("len(__import__('logging').getLogger().handlers)");
+            using var lowered = interpreter.Evaluate("__import__('logging').getLogger().level");
 
             await host.StopAsync();
 
             interpreter.Execute("import logging; logging.getLogger('late').warning('after stop')");
             using var after = interpreter.Evaluate("len(__import__('logging').getLogger().handlers)");
 
+            using var restored = interpreter.Evaluate("__import__('logging').getLogger().level");
+
             await Assert.That(after.As<int>()).IsEqualTo(before.As<int>() - 1);
+            await Assert.That(lowered.As<int>()).IsEqualTo(20);   // INFO while forwarding
+            await Assert.That(restored.As<int>()).IsEqualTo(30);  // WARNING again after stop
             await Assert.That(Python(provider).Any(e => e.Message == "after stop")).IsFalse();
         }
         finally

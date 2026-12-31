@@ -46,8 +46,8 @@ public sealed class TorchBatcherOptions
 /// batch fails with the exception.
 /// </para>
 /// <para>
-/// The batcher doesn't take ownership of inputs: keep each one alive until its task
-/// completes. The caller owns the returned row and should dispose it; on a GPU, its memory
+/// The batcher holds its own reference to each input until its batch has run, so a caller
+/// may dispose its input as soon as its task completes or is cancelled. The caller owns the returned row and should dispose it; on a GPU, its memory
 /// is freed only then. Disposing the batcher runs what's already queued, then stops; the
 /// model stays the caller's.
 /// </para>
@@ -55,7 +55,7 @@ public sealed class TorchBatcherOptions
 /// await using var batcher = new TorchBatcher(interp, model, new TorchBatcherOptions { MaxBatchSize = 64 });
 ///
 /// // In each request:
-/// using var input = PyTorchTensor.FromArray(interp, pixels, 3, 224, 224);
+/// using var input = PyTorchTensor.FromArray(interp, pixels, [3, 224, 224]);
 /// using var logits = await batcher.InferAsync(input, cancellationToken);
 /// </code>
 /// </remarks>
@@ -96,7 +96,10 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
     /// Runs <paramref name="input"/>, one example without the batch dimension, in the next
     /// batch, and returns its row of the model's output.
     /// </summary>
-    /// <param name="input">The example. Keep it alive until the task completes.</param>
+    /// <param name="input">
+    /// The example. The batcher keeps its own reference, so the caller may dispose it once
+    /// the task completes, whether or not it succeeded.
+    /// </param>
     /// <param name="cancellationToken">
     /// Cancels the wait. A request already in a running batch is still computed; its result
     /// is discarded.
@@ -108,7 +111,9 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(input);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        var request = new Request(input, cancellationToken);
+        // The batcher's own reference: a caller that gives up and disposes its input must not
+        // break the batch its request is already in.
+        var request = new Request(input.Share(), cancellationToken);
         try
         {
             await _requests.Writer.WriteAsync(request, cancellationToken).ConfigureAwait(false);
@@ -316,7 +321,11 @@ public sealed class TorchBatcher : IAsyncDisposable, IDisposable
         internal TaskCompletionSource<PyTorchTensor> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>Stops listening for the caller's cancellation.</summary>
-        internal void Release() => _registration.Dispose();
+        /// <summary>Stops listening for the caller's cancellation, and drops the input.</summary>
+        internal void Release()
+        {
+            _registration.Dispose();
+            Input.Dispose();
+        }
     }
 }
