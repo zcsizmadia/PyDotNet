@@ -35,6 +35,12 @@ previously published version, and the build fails on an unintended breaking API 
   struct's own, and a struct that declares a constructor is built with it. `ref struct`
   types are still PYX001.
   ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: constrained generics.** An open generic named by `[PyExport]` or `typeof(T<>)`
+  is exported once per construction its constraints admit, each type argument an exported
+  type that isn't generic itself: `ShapeBag<T> where T : Shape` becomes `ShapeBagOfShape`,
+  `ShapeBagOfCircle` and so on. A type parameter without a base class or interface
+  constraint, or more than 64 constructions, is an error.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
 
 ## [2.0.0] — 2026-12-31
 

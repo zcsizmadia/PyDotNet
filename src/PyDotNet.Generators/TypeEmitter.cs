@@ -75,7 +75,7 @@ internal sealed class TypeEmitter(
         }
 
         PythonName = foreign is null
-            ? Naming.ExplicitName(type) ?? type.Name
+            ? type.TypeArguments.IsEmpty ? Naming.ExplicitName(type) ?? type.Name : Naming.ForeignName(type)
             : foreign.Name ?? Naming.ForeignName(type);
         if (!Naming.IsValidIdentifier(PythonName))
         {
@@ -417,9 +417,9 @@ internal sealed class TypeEmitter(
         {
             reason = "a ref struct cannot leave the stack";
         }
-        else if (type.IsGenericType)
+        else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
         {
-            reason = "generic classes cannot be exported";
+            reason = "an open generic type needs its type parameters constrained to exported types";
         }
         else if (type.ContainingType is not null)
         {

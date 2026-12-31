@@ -88,7 +88,8 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             }
         }
 
-        var foreign = ForeignExports(assemblyExports, module, diagnostics, patterns);
+        var generics = new List<(INamedTypeSymbol Definition, ForeignExport? Export, Location Location, string Description)>();
+        var foreign = ForeignExports(assemblyExports, module, diagnostics, patterns, generics);
         foreach (var (type, export) in foreign)
         {
             mapping.ForeignExports[type] = export.Name ?? Naming.ForeignName(type);
@@ -97,7 +98,14 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         var candidates = new List<(INamedTypeSymbol Type, ForeignExport? Export)>();
         foreach (var symbol in owned)
         {
-            candidates.Add((symbol, null));
+            if (symbol.IsGenericType && symbol.ContainingType is null)
+            {
+                generics.Add((symbol, null, symbol.Locations.FirstOrDefault() ?? Location.None, $"[PyExport] on {symbol.ToDisplayString()}"));
+            }
+            else
+            {
+                candidates.Add((symbol, null));
+            }
         }
 
         foreach (var (type, export) in foreign)
@@ -142,6 +150,36 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 included.Count == 0 ? "none" : string.Join(", ", included.Take(20)) + (included.Count > 20 ? ", ..." : "")));
         }
 
+        // Open generics, closed over the exported types their constraints admit. Only the
+        // types exported so far are type arguments, never other constructions, so nesting
+        // such as CustomList<CustomList<X>> can't multiply out.
+        var arguments = named
+            .Where(t => !t.IsGenericType)
+            .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)
+            .ToList();
+        foreach (var (definition, export, location, description) in generics)
+        {
+            var constructions = Close(definition, arguments, location, description, diagnostics);
+            var included = new List<string>();
+            foreach (var construction in constructions)
+            {
+                if (!named.Add(construction))
+                {
+                    continue;
+                }
+
+                included.Add(construction.ToDisplayString());
+                mapping.ForeignExports[construction] = Naming.ForeignName(construction);
+                candidates.Add((construction, export is null ? null : new ForeignExport(export.Location, null, ImmutableArray<string>.Empty)));
+            }
+
+            if (constructions.Count > 0)
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    Diagnostics.ClassesIncluded, location, description, included.Count, string.Join(", ", included.Take(20)) + (included.Count > 20 ? ", ..." : "")));
+            }
+        }
+
         // Bases first, so each Python class is built after the class it derives from, and
         // the stub defines a base before using it. OrderBy is stable, so classes at the same
         // depth keep their order.
@@ -177,9 +215,14 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             emitters.Add(emitter);
         }
 
+        // Each construction of a generic reports the same problem with a member once more.
+        var reported = new HashSet<string>(StringComparer.Ordinal);
         foreach (var diagnostic in diagnostics)
         {
-            output.ReportDiagnostic(diagnostic);
+            if (reported.Add(diagnostic.Id + "|" + diagnostic.Location + "|" + diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                output.ReportDiagnostic(diagnostic);
+            }
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || emitters.Count == 0)
@@ -348,6 +391,98 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     /// How far a type is from having no base class or interface, so that ordering by it
     /// puts every base class and interface before the types deriving from it.
     /// </summary>
+    private const int MaxConstructions = 64;
+
+    /// <summary>
+    /// The constructions of an open generic that its constraints admit, each type argument
+    /// one of the exported, non-generic types. Reports, and returns none, when a type
+    /// parameter is unconstrained, so that any type would do, or when there are too many.
+    /// </summary>
+    private static List<INamedTypeSymbol> Close(
+        INamedTypeSymbol definition,
+        List<INamedTypeSymbol> arguments,
+        Location location,
+        string description,
+        List<Diagnostic> diagnostics)
+    {
+        var choices = new List<List<INamedTypeSymbol>>();
+        foreach (var parameter in definition.TypeParameters)
+        {
+            string? reason = null;
+            if (parameter.ConstraintTypes.IsEmpty)
+            {
+                reason = $"type parameter '{parameter.Name}' has no base class or interface constraint, so any type would do; " +
+                    "constrain it to an exported type, or export a construction such as typeof(" + definition.Name + "<string>)";
+            }
+            else if (parameter.ConstraintTypes.Any(ContainsTypeParameter) || parameter.HasUnmanagedTypeConstraint)
+            {
+                reason = $"the constraints on '{parameter.Name}' can't be satisfied from the exported types alone; export a construction with typeof";
+            }
+
+            if (reason is not null)
+            {
+                diagnostics.Add(Diagnostic.Create(Diagnostics.UnsupportedType, location, definition.ToDisplayString(), reason));
+                return [];
+            }
+
+            choices.Add(arguments.Where(a => Satisfies(parameter, a)).ToList());
+        }
+
+        var count = choices.Aggregate(1L, (product, choice) => product * choice.Count);
+        if (count > MaxConstructions)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.UnsupportedType, location, definition.ToDisplayString(),
+                $"its constraints admit {count} constructions, more than {MaxConstructions}; narrow them, or export the ones Python needs with typeof"));
+            return [];
+        }
+
+        if (count == 0)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.ClassSkipped, location, definition.ToDisplayString(), description, "no exported type satisfies its constraints"));
+            return [];
+        }
+
+        IEnumerable<ImmutableArray<ITypeSymbol>> combinations = [ImmutableArray<ITypeSymbol>.Empty];
+        foreach (var choice in choices)
+        {
+            combinations = combinations.SelectMany(prefix => choice.Select(a => prefix.Add(a))).ToList();
+        }
+
+        return combinations.Select(args => definition.Construct([.. args])).ToList();
+    }
+
+    private static bool ContainsTypeParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        INamedTypeSymbol named => named.TypeArguments.Any(ContainsTypeParameter),
+        IArrayTypeSymbol array => ContainsTypeParameter(array.ElementType),
+        _ => false,
+    };
+
+    private static bool Satisfies(ITypeParameterSymbol parameter, INamedTypeSymbol argument)
+    {
+        if ((parameter.HasReferenceTypeConstraint && argument.IsValueType) ||
+            (parameter.HasValueTypeConstraint && !argument.IsValueType))
+        {
+            return false;
+        }
+
+        if (parameter.HasConstructorConstraint &&
+            !argument.IsValueType &&
+            (argument.IsAbstract || !argument.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.IsEmpty)))
+        {
+            return false;
+        }
+
+        return parameter.ConstraintTypes.All(constraint =>
+            constraint is INamedTypeSymbol named &&
+            (SymbolEqualityComparer.Default.Equals(argument, named) ||
+             DerivesFrom(argument, named) ||
+             argument.AllInterfaces.Contains(named, SymbolEqualityComparer.Default)));
+    }
+
     private static int Depth(INamedTypeSymbol type, Dictionary<INamedTypeSymbol, int> depths)
     {
         if (depths.TryGetValue(type, out var known))
@@ -438,7 +573,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     /// any that cannot be exported reported at its attribute.
     /// </summary>
     private static List<(INamedTypeSymbol Type, ForeignExport Export)> ForeignExports(
-        List<AttributeData> attributes, string module, List<Diagnostic> diagnostics, List<Pattern> patterns)
+        List<AttributeData> attributes,
+        string module,
+        List<Diagnostic> diagnostics,
+        List<Pattern> patterns,
+        List<(INamedTypeSymbol Definition, ForeignExport? Export, Location Location, string Description)> generics)
     {
         var result = new List<(INamedTypeSymbol, ForeignExport)>();
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -528,6 +667,13 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                         patterns.Add(new Pattern(location, $"IncludeDerived on {named.Name}", named, null));
                         break;
                 }
+            }
+
+            if (named.IsUnboundGenericType)
+            {
+                generics.Add((named.OriginalDefinition, new ForeignExport(location, null, ignore), location,
+                    $"[assembly: PyExport(typeof({named.ToDisplayString()}))]"));
+                continue;
             }
 
             result.Add((named, new ForeignExport(location, name, ignore)));

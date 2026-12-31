@@ -544,6 +544,77 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task ConstrainedGenerics_AreClosedOverTheExportedTypesTheyAdmit()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public abstract class Shape
+            {
+                public abstract double Area();
+            }
+
+            [PyExport]
+            public sealed class Circle : Shape
+            {
+                public override double Area() => 3;
+            }
+
+            [PyExport]
+            public sealed class Square : Shape
+            {
+                public override double Area() => 4;
+            }
+
+            [PyExport]
+            public sealed class Unrelated { }
+
+            [PyExport]
+            public sealed class Bag<T> where T : Shape
+            {
+                private readonly List<T> _items = [];
+                public void Add(T item) => _items.Add(item);
+                public T First() => _items[0];
+                public int Count => _items.Count;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class BagOfCircle:");
+        await Assert.That(stub).Contains("class BagOfShape:");
+        await Assert.That(stub).Contains("class BagOfSquare:");
+        await Assert.That(stub).DoesNotContain("BagOfUnrelated");
+        await Assert.That(stub).Contains("def add(self, item: Circle) -> None:");
+        await Assert.That(stub).Contains("def first(self) -> Square:");
+        await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("[PyExport] on Sample.Bag<T> exports 3 type(s): Sample.Bag<Sample.Circle>, Sample.Bag<Sample.Shape>, Sample.Bag<Sample.Square>");
+    }
+
+    [Test]
+    public async Task ConstrainedGenerics_WithTooManyConstructions_AreReported()
+    {
+        var classes = string.Join("\n", Enumerable.Range(0, 9).Select(i => $"[PyExport] public sealed class C{i} : Base {{ }}"));
+        var result = GeneratorHarness.Run(Usings + $$"""
+            namespace Sample;
+
+            [PyExport]
+            public abstract class Base { }
+
+            {{classes}}
+
+            [PyExport]
+            public sealed class Pair<TLeft, TRight> where TLeft : Base where TRight : Base { }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX001"]);
+        await Assert.That(result.GeneratorDiagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).Contains("100 constructions");
+    }
+
+    [Test]
     public async Task Hierarchy_BasesFromOtherAssemblies_ContributeNoMembers()
     {
         // Exception is in another assembly: reaching its members means exporting it.
@@ -902,7 +973,7 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
-    [Arguments("[assembly: PyExport(typeof(List<>))]", "an open generic class cannot be exported")]
+    [Arguments("[assembly: PyExport(typeof(List<>))]", "has no base class or interface constraint")]
     [Arguments("[assembly: PyExport(typeof(string))]", "PyDotNet already converts it")]
     [Arguments("[assembly: PyExport(typeof(List<int>))]", "PyDotNet already converts it")]
     [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes, interfaces and structs can be exported")]

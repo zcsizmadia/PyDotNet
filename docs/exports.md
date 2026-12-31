@@ -133,7 +133,7 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 
 | | |
 |---|---|
-| PYX001 | Ref structs, generic types and nested types |
+| PYX001 | Ref structs, nested types, and generic types whose type parameters aren't constrained to exported types |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
 | PYX004 | A parameter type that neither converts nor fits in a handle |
@@ -280,6 +280,40 @@ total.amount = 1.0                 # AttributeError: read-only
 - **Equality** and hashing are the struct's own, so equal values compare equal and work
   as dictionary keys.
 - **Not supported:** `ref struct` types, which can't leave the stack (PYX001).
+
+### Constrained generics
+
+Python can't name a type argument, so a generic type is exported as one Python class per
+construction. When its type parameters are constrained, the generator makes the
+constructions itself, from the exported types each constraint admits:
+
+```csharp
+[PyExport]
+public sealed class ShapeBag<T> where T : Shape
+{
+    public void Add(T item) { /* ... */ }
+    public T First() => throw new NotImplementedException();
+}
+```
+
+```python
+bag = ShapeBagOfCircle()           # also ShapeBagOfShape and ShapeBagOfSquare
+bag.add(Circle(1.0))
+bag.add(Square(1.0))               # TypeError: this construction takes Circle
+```
+
+- **Type arguments** are the exported types that aren't generic themselves and satisfy
+  every constraint, including `class`, `struct` and `new()`. Constructions are never
+  nested, so `ShapeBag<ShapeBag<Circle>>` isn't made.
+- **Names** follow the type arguments: `ShapeBagOfCircle`, or `PairOfCircleAndSquare` for
+  two parameters.
+- **The same works on the assembly** for a generic in another assembly:
+  `[assembly: PyExport(typeof(Repository<>))]`.
+- **Errors (PYX001):** a type parameter with no base class or interface constraint, since
+  any type would do; a constraint that mentions a type parameter, such as
+  `where T : IComparable<T>`; and more than 64 constructions. In each case, export the
+  constructions Python needs with `typeof`, such as `typeof(ShapeBag<Circle>)`.
+- **What each generic exported** is reported as information (PYX014).
 
 ### Exporting a hierarchy or a namespace at once
 

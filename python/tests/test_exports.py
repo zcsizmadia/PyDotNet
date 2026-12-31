@@ -48,8 +48,9 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(
             self.module.__all__,
             ["Bank", "Calculator", "Circle", "Distance", "Expression", "IAccount", "IAudited",
-             "IIdentified", "Money", "Number", "Point", "Product", "Shape", "Shapes", "Square",
-             "StringBuilder", "Sum", "Vault", "Wallet"])
+             "IIdentified", "Money", "Number", "Point", "Product", "Shape", "ShapeBagOfCircle",
+             "ShapeBagOfShape", "ShapeBagOfSquare", "Shapes", "Square", "StringBuilder", "Sum",
+             "Vault", "Wallet"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -553,6 +554,31 @@ class StructTests(unittest.TestCase):
         self.assertEqual(largest.amount, 3.0)
         self.assertEqual(lib.Wallet.find("EUR"), lib.Money(5.0, "EUR"))
         self.assertIsNone(lib.Wallet.find("USD"))
+
+
+class GenericTests(unittest.TestCase):
+    """A constrained generic, closed over the exported types it admits (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_each_admitted_construction_is_a_class(self):
+        lib = self.lib
+        bag = lib.ShapeBagOfShape()
+        bag.add(lib.Circle(1.0))
+        bag.add(lib.Square(2.0))
+        self.assertEqual(bag.count, 2)
+        self.assertEqual(bag.total_area(), 7.0)
+        self.assertIsInstance(bag.first(), lib.Circle)
+
+    def test_a_construction_takes_only_its_type_argument(self):
+        lib = self.lib
+        circles = lib.ShapeBagOfCircle()
+        circles.add(lib.Circle(2.0))
+        self.assertEqual(circles.first().radius, 2.0)
+        with self.assertRaises(TypeError):
+            circles.add(lib.Square(1.0))
 
 
 class StubTests(unittest.TestCase):
