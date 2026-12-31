@@ -9,6 +9,25 @@ previously published version, and the build fails on an unintended breaking API 
 
 ## [Unreleased]
 
+### Upgrading from 1.x
+
+The public API is compatible with 1.4.0: package validation finds no removed or changed
+member, only the dropped `net8.0` target. What to check:
+
+- **Target framework.** The packages need .NET 10 or later. Applications on .NET 8 or 9
+  stay on 1.4.0.
+- **Matplotlib figures are no longer in pyplot's registry.** `Figure()` and `Subplots()`
+  create `matplotlib.figure.Figure` objects directly, so `plt.gcf()`, `plt.savefig()` and
+  other pyplot state don't see them. Use the `Figure` methods instead.
+- **A cancelled `CallAsync` / `EvaluateAsync` completes later.** Its task now completes
+  once the coroutine's `except CancelledError` and `finally` blocks have run, rather than
+  at once. A coroutine that swallows `CancelledError` keeps the task running.
+- **`DataFrame.Pivot` on Polars treats nulls as pandas does.** Results change for data
+  with null values: nulls are skipped, and a combination with no rows is null rather than
+  `0`.
+- **Exported methods:** a trailing `CancellationToken` parameter is no longer a Python
+  argument (see *Changed*).
+
 ### Removed
 
 - **.NET 8.** .NET 8 reached end of support on November 10, 2026. Every package now targets
