@@ -214,13 +214,12 @@ internal sealed class TypeEmitter(
             // Python inherits the exported base interfaces' members; the rest are added here.
             var exportedAncestors = new HashSet<INamedTypeSymbol>(
                 _interfaces.SelectMany(i => i.AllInterfaces.Prepend(i)), SymbolEqualityComparer.Default);
-            foreach (var inherited in type.AllInterfaces)
+            var contributing = type.AllInterfaces.Where(inherited =>
+                !exportedAncestors.Contains(inherited) &&
+                SymbolEqualityComparer.Default.Equals(inherited.ContainingAssembly, type.ContainingAssembly));
+            foreach (var inherited in contributing)
             {
-                if (!exportedAncestors.Contains(inherited) &&
-                    SymbolEqualityComparer.Default.Equals(inherited.ContainingAssembly, type.ContainingAssembly))
-                {
-                    members.AddRange(inherited.GetMembers().Where(m => !IsOverriddenOrHidden(m, members)));
-                }
+                members.AddRange(inherited.GetMembers().Where(m => !IsOverriddenOrHidden(m, members)));
             }
 
             return members;

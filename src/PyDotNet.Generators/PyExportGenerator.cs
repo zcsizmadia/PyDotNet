@@ -216,13 +216,12 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         }
 
         // Each construction of a generic reports the same problem with a member once more.
-        var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var diagnostic in diagnostics)
+        var distinct = diagnostics
+            .GroupBy(d => d.Id + "|" + d.Location + "|" + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparer.Ordinal)
+            .Select(g => g.First());
+        foreach (var diagnostic in distinct)
         {
-            if (reported.Add(diagnostic.Id + "|" + diagnostic.Location + "|" + diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
-            {
-                output.ReportDiagnostic(diagnostic);
-            }
+            output.ReportDiagnostic(diagnostic);
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || emitters.Count == 0)

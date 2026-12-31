@@ -673,17 +673,12 @@ internal static unsafe class PyExportRuntime
 
         // Exported interfaces the object implements that its exported class, if any, does
         // not: then it needs a class deriving from both.
-        List<Type>? extra = null;
-        foreach (var exported in _interfaces)
-        {
-            if (_classes.ContainsKey(exported) && exported.IsAssignableFrom(type) &&
-                (exportedClass is null || !exported.IsAssignableFrom(exportedClass)))
-            {
-                (extra ??= []).Add(exported);
-            }
-        }
+        var extra = _interfaces
+            .Where(exported => _classes.ContainsKey(exported) && exported.IsAssignableFrom(type) &&
+                               (exportedClass is null || !exported.IsAssignableFrom(exportedClass)))
+            .ToList();
 
-        if (extra is not null)
+        if (extra.Count > 0)
         {
             extra.RemoveAll(i => extra.Exists(j => j != i && i.IsAssignableFrom(j)));
             cls = exportedClass is null && extra.Count == 1 ? _classes[extra[0]] : Combine(type, cls, extra);
@@ -704,44 +699,24 @@ internal static unsafe class PyExportRuntime
     /// </summary>
     private static IntPtr Combine(Type type, IntPtr exportedClass, List<Type> interfaces)
     {
-        var owned = new List<PyObject>();
-        try
+        using var owned = new OwnedObjects();
+        var bases = new List<object?>();
+        if (exportedClass != IntPtr.Zero)
         {
-            var bases = new List<object?>();
-            if (exportedClass != IntPtr.Zero)
-            {
-                bases.Add(Track(exportedClass));
-            }
-
-            foreach (var exported in interfaces)
-            {
-                bases.Add(Track(_classes[exported]));
-            }
-
-            var module = _types.TryGetValue(interfaces[0], out var exportingModule) ? exportingModule.Name : "pydotnet";
-            var cls = CallHelper("_combine", [type.Name, module, bases]);
-            if (!_combined.TryAdd(type, cls))
-            {
-                NativeMethods.Py_DecRef(cls);
-                cls = _combined[type];
-            }
-
-            return cls;
-        }
-        finally
-        {
-            foreach (var item in owned)
-            {
-                item.Dispose();
-            }
+            bases.Add(owned.Add(PyObject.FromBorrowedReference(exportedClass)));
         }
 
-        PyObject Track(IntPtr borrowed)
+        bases.AddRange(interfaces.Select(exported => owned.Add(PyObject.FromBorrowedReference(_classes[exported]))));
+
+        var module = _types.TryGetValue(interfaces[0], out var exportingModule) ? exportingModule.Name : "pydotnet";
+        var cls = CallHelper("_combine", [type.Name, module, bases]);
+        if (!_combined.TryAdd(type, cls))
         {
-            var item = PyObject.FromBorrowedReference(borrowed);
-            owned.Add(item);
-            return item;
+            NativeMethods.Py_DecRef(cls);
+            cls = _combined[type];
         }
+
+        return cls;
     }
 
     /// <summary>
