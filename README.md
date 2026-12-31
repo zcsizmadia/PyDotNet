@@ -1072,7 +1072,7 @@ using var greet   = module.GetFunction("fetch_greeting");
 // Single coroutine.
 int sum = await slowAdd.CallAsync<int>(17, 25);   // 42
 
-// Parallel coroutines — each runs on its own SelectorEventLoop on the thread pool.
+// Parallel coroutines: they run concurrently on the shared event loop.
 var tasks = new[]
 {
     greet.CallAsync<string>("Alice"),
@@ -1086,7 +1086,7 @@ using var log = module.GetFunction("log_message");
 await log.CallAsync("system started");
 ```
 
-Internally, each call creates a fresh `asyncio.SelectorEventLoop`, runs the coroutine to completion, then closes the loop. Using `SelectorEventLoop` explicitly (rather than the platform default `ProactorEventLoop` on Windows) avoids `signal.set_wakeup_fd` errors when called from non-main threads on Python 3.12.
+Coroutines run on one process-wide, long-lived `asyncio.SelectorEventLoop`, started by `PyRuntime.Initialize` and drained by `PyRuntime.Shutdown`, so concurrent calls overlap and loop-bound resources such as clients and connection pools survive between calls. See [Production async hosting](docs/async-hosting.md) for backpressure, cancellation and shutdown.
 
 ### Keyword arguments in async calls
 
