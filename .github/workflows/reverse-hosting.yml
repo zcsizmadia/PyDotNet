@@ -5,6 +5,7 @@ name: Reverse hosting
 #   spike   Phase 0 (#169): stdlib ctypes starts the CLR and calls C#.
 #   hosted  Phase 1 (#173): `import pydotnet` attaches PyDotNet to the running interpreter.
 #   exports Phase 2a (#175): pydotnet.load() brings in C# classes marked [PyExport].
+#   wheel   Phase 4: the py3-none-any wheel, installed into a venv, passes the same tests.
 #
 # Both run on every OS, each with a GIL and a free-threaded Python. The hosted tests also
 # run on changes to the core library, because an embedded-side change can break the path
@@ -105,3 +106,22 @@ jobs:
           export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
           export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll"
           python -I python/tests/test_exports.py -v
+
+      - name: Wheel (Phase 4)
+        shell: bash
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          python -I python/build_wheel.py --out "$RUNNER_TEMP/dist"
+          python -m venv "$RUNNER_TEMP/venv"
+          vpy="$RUNNER_TEMP/venv/bin/python"
+          [ -x "$RUNNER_TEMP/venv/Scripts/python.exe" ] && vpy="$RUNNER_TEMP/venv/Scripts/python.exe"
+          "$vpy" -m pip install --disable-pip-version-check "$RUNNER_TEMP"/dist/pydotnet-*-py3-none-any.whl
+
+          # The tests run from outside the checkout, with no PYDOTNET_EMBEDDING_DIR, so they
+          # import the installed package and start the runtime files the wheel carries.
+          cp -r python/tests "$RUNNER_TEMP/wheel-tests"
+          "$vpy" -I -c "import pydotnet; print(pydotnet.__file__); assert 'site-packages' in pydotnet.__file__"
+          export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll"
+          "$vpy" -I "$RUNNER_TEMP/wheel-tests/test_hosting.py" -v
+          "$vpy" -I "$RUNNER_TEMP/wheel-tests/test_exports.py" -v

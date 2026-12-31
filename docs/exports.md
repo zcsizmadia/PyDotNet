@@ -3,9 +3,10 @@
 The rest of PyDotNet calls Python from .NET. This page covers the other direction: a
 Python process loading .NET and calling C# classes you have marked for it. It is part of
 reverse hosting ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)), and this
-step is [#175](https://github.com/zcsizmadia/PyDotNet/issues/175). The Python package is
-not on PyPI yet. See [python/README.md](https://github.com/zcsizmadia/PyDotNet/blob/main/python/README.md) for running it from the
-repository.
+step is [#175](https://github.com/zcsizmadia/PyDotNet/issues/175). The Python side is the
+`pydotnet` wheel, which needs .NET 10 or later installed. It is not on PyPI yet: see
+[python/README.md](https://github.com/zcsizmadia/PyDotNet/blob/main/python/README.md) for
+building and installing it.
 
 ## Marking a class
 

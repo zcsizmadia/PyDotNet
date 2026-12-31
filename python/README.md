@@ -4,8 +4,8 @@ Load PyDotNet into a Python process: Python owns the process, and .NET is starte
 it. This is reverse hosting
 ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)): Phase 1
 ([#173](https://github.com/zcsizmadia/PyDotNet/issues/173)) and Phase 2a
-([#175](https://github.com/zcsizmadia/PyDotNet/issues/175)). It is not packaged yet; wheels
-are Phase 4.
+([#175](https://github.com/zcsizmadia/PyDotNet/issues/175)). It installs as a wheel, and needs
+.NET 10 or later installed (the runtime, not the SDK).
 
 ```python
 import pydotnet                         # starts .NET and attaches PyDotNet to this interpreter
@@ -23,9 +23,22 @@ name afterwards. A value whose .NET type is neither exported nor converted arriv
 `.pyi` stub, which the source generator produced when the assembly was built. See
 [Exporting C# classes to Python](../docs/exports.md).
 
-The loader is the Python standard library only: `ctypes`, `nethost` and `hostfxr`. There
-is no compiled component and no dependency, which is why it does not use `clr_loader`.
-`clr_loader` depends on `cffi`, which ships only version-specific compiled wheels.
+The loader is the Python standard library only: `ctypes` and `hostfxr`. There is no
+compiled component and no dependency, which is why it does not use `clr_loader`.
+`clr_loader` depends on `cffi`, which ships only version-specific compiled wheels. So the
+wheel is `py3-none-any`: one file for every Python version and platform.
+
+## Installing
+
+```bash
+python -I python/build_wheel.py --out dist     # needs the .NET SDK
+pip install dist/pydotnet-*-py3-none-any.whl
+```
+
+The wheel carries PyDotNet's managed files, built for .NET 10 and set to run on the newest
+.NET installed. It finds .NET where the `dotnet` host itself looks: `DOTNET_ROOT`, the
+`dotnet` command on `PATH`, the registered install location, then the default folder. Set
+`DOTNET_ROOT` if .NET is somewhere else.
 
 ## How it binds to this interpreter
 
@@ -52,9 +65,9 @@ export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Releas
 python -I python/tests/test_exports.py -v
 ```
 
-`PYDOTNET_EMBEDDING_DIR` names the directory holding `PyDotNet.Embedding.dll`, its
-`runtimeconfig.json` and `nethost`. Without it, the package looks in its own `_runtime`
-folder, where a wheel will put them.
+`PYDOTNET_EMBEDDING_DIR` names the directory holding `PyDotNet.Embedding.dll` and its
+`runtimeconfig.json`. Without it, the package looks in its own `_runtime` folder, where the
+wheel puts them.
 
 The tests use only `unittest` and run in CI on Windows, Linux x64 and arm64, and macOS,
 each with a GIL and a free-threaded Python

@@ -271,6 +271,20 @@ jobs:
             # sits alongside the package it belongs to.
             nupkgs/*.snupkg
 
+      # The pydotnet wheel (#105), from the same commit as the packages. The release
+      # workflow attaches it to the GitHub release.
+      - name: Build the pydotnet wheel
+        if: matrix.pack-nupkg == true
+        shell: bash
+        run: python -I python/build_wheel.py --out wheel
+
+      - name: Upload the pydotnet wheel
+        if: matrix.pack-nupkg == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-wheel
+          path: wheel/*.whl
+
   # Free-threaded (no-GIL) CPython, which the requirements table advertises as supported.
   # Until now nothing exercised it: PyRuntime.DetectGilEnabled existed but the only test
   # asserted IsGilEnabled == true, which is the standard-build answer.
