@@ -9,6 +9,8 @@ previously published version, and the build fails on an unintended breaking API 
 
 ## [Unreleased]
 
+## [2.0.0] — 2026-12-31
+
 ### Upgrading from 1.x
 
 The public API is compatible with 1.4.0: package validation finds no removed or changed
@@ -771,7 +773,8 @@ member, only the dropped `net8.0` target. What to check:
 
 - First release.
 
-[Unreleased]: https://github.com/zcsizmadia/PyDotNet/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/zcsizmadia/PyDotNet/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/zcsizmadia/PyDotNet/compare/v1.4.0...v2.0.0
 [1.4.0]: https://github.com/zcsizmadia/PyDotNet/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/zcsizmadia/PyDotNet/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/zcsizmadia/PyDotNet/compare/v1.1.0...v1.2.0
