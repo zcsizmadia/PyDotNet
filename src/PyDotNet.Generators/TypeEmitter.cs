@@ -485,22 +485,16 @@ internal sealed class TypeEmitter(
         return false;
     }
 
-    private static bool ContainsTypeParameter(INamedTypeSymbol named)
-    {
-        for (var current = named; current is not null; current = current.ContainingType)
-        {
-            foreach (var argument in current.TypeArguments)
-            {
-                if (argument is ITypeParameterSymbol ||
-                    (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether a type argument of <paramref name="named"/>, or of a type containing it, is
+    /// a type parameter. Recursive rather than a loop down to null, which CodeQL read as
+    /// <paramref name="named"/> itself possibly being null afterwards.
+    /// </summary>
+    private static bool ContainsTypeParameter(INamedTypeSymbol named) =>
+        named.TypeArguments.Any(argument =>
+            argument is ITypeParameterSymbol ||
+            (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested))) ||
+        (named.ContainingType is { } outer && ContainsTypeParameter(outer));
 
     // ── Members ────────────────────────────────────────────────────────────
 
