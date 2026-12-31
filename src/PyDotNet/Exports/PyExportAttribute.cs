@@ -12,6 +12,11 @@ namespace PyDotNet.Exports;
 /// <see cref="object.Equals(object)"/> and <see cref="object.GetHashCode"/>.
 /// </para>
 /// <para>
+/// The Python class derives from the nearest base class the same assembly exports, and
+/// also gets the members of any bases in between that are not exported, when they are
+/// declared in this assembly. An abstract class is exported without a constructor.
+/// </para>
+/// <para>
 /// On a class you own, a public member the projection cannot express is a build error
 /// rather than being left out silently. Exclude it with <see cref="PyIgnoreAttribute"/>,
 /// or rename it with <see cref="PyNameAttribute"/> when the problem is a name.

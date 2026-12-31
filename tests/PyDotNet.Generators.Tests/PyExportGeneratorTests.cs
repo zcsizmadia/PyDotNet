@@ -240,8 +240,96 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task Hierarchy_DerivedClassesNameTheirExportedBase_BasesComeFirst()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Circle : NamedShape
+            {
+                public Circle(double radius) => Radius = radius;
+                public double Radius { get; }
+                public override double Area() => 3.0 * Radius * Radius;
+            }
+
+            public abstract class NamedShape : Shape
+            {
+                public string Describe() => "a shape";
+                public new string Kind => "named";
+            }
+
+            [PyExport]
+            public abstract class Shape
+            {
+                public abstract double Area();
+                public string Kind => "shape";
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var source = result.Source!;
+        await Assert.That(source.IndexOf("typeof(global::Sample.Shape),\n                        null,", StringComparison.Ordinal))
+            .IsLessThan(source.IndexOf("typeof(global::Sample.Circle),\n                        typeof(global::Sample.Shape),", StringComparison.Ordinal))
+            .And.IsGreaterThanOrEqualTo(0);
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Shape:");
+        await Assert.That(stub).Contains("class Circle(Shape):");
+        await Assert.That(stub.IndexOf("class Shape:", StringComparison.Ordinal))
+            .IsLessThan(stub.IndexOf("class Circle(Shape):", StringComparison.Ordinal));
+
+        // Circle gets what NamedShape, which is not exported, adds: Describe, and the Kind
+        // that hides Shape's. Shape's own members come from the Python base class.
+        var circle = stub.Substring(stub.IndexOf("class Circle(Shape):", StringComparison.Ordinal));
+        await Assert.That(circle).Contains("def describe(self) -> str:");
+        await Assert.That(circle).Contains("def kind(self) -> str:");
+        await Assert.That(circle).Contains("def area(self) -> float:");
+        await Assert.That(circle.Split(["def area("], StringSplitOptions.None).Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Hierarchy_BasesFromOtherAssemblies_ContributeNoMembers()
+    {
+        // Exception is in another assembly: reaching its members means exporting it.
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Failure : Exception
+            {
+                public int Code => 7;
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Stub!).Contains("def code(self) -> int:");
+        await Assert.That(result.Stub!).DoesNotContain("def message(");
+    }
+
+    [Test]
+    public async Task Hierarchy_UnsupportedInheritedMember_IsReportedAtTheBase()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            public abstract class Base
+            {
+                public void Change(ref int value) { }
+            }
+
+            [PyExport]
+            public sealed class Derived : Base { }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX006"]);
+    }
+
+    [Test]
     [Arguments("[PyExport] public struct S { }")]
-    [Arguments("[PyExport] public abstract class A { }")]
     [Arguments("[PyExport] public class G<T> { }")]
     [Arguments("public class Outer { [PyExport] public class Inner { } }")]
     [Arguments("[PyExport] public interface I { }")]

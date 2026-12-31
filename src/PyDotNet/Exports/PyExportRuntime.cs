@@ -206,10 +206,10 @@ internal static unsafe class PyExportRuntime
                     "name is already imported")
             module.__pydotnet_exports__ = True
             classes = []
-            for name, doc, ctor, members in types:
+            for name, doc, ctor, members, base in types:
                 ns = {'__module__': module_name, '__qualname__': name, '__doc__': doc, '__slots__': ()}
-                if ctor is not None:
-                    ns['__new__'] = _constructor(ctor)
+                # A class without a public constructor must not inherit its base's.
+                ns['__new__'] = _constructor(ctor) if ctor is not None else ClrObject.__new__
                 for kind, member, first, second, member_doc in members:
                     qualname = f'{name}.{member}'
                     if kind == 'method':
@@ -222,7 +222,8 @@ internal static unsafe class PyExportRuntime
                         ns[member] = first
                     elif kind == 'str':
                         ns['__str__'] = _method(first, '__str__', qualname, None)
-                cls = type(name, (ClrObject,), ns, _pydotnet_export=True)
+                bases = (classes[base],) if base is not None else (ClrObject,)
+                cls = type(name, bases, ns, _pydotnet_export=True)
                 setattr(module, name, cls)
                 classes.append(cls)
             module.__all__ = sorted(set(getattr(module, '__all__', ())) | {c.__name__ for c in classes})
@@ -381,7 +382,21 @@ internal static unsafe class PyExportRuntime
                 ? null
                 : Callable(type.Constructor, type.Name, owned);
 
-            types.Add((type.Name, type.Doc, constructor, members));
+            // The generator lists bases before the classes deriving from them.
+            int? baseIndex = null;
+            if (type.BaseType is not null)
+            {
+                for (var i = 0; i < types.Count; i++)
+                {
+                    if (module.Types[i].Type == type.BaseType)
+                    {
+                        baseIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            types.Add((type.Name, type.Doc, constructor, members, baseIndex));
         }
 
         var classes = CallHelper("_install", [module.Name, types]);

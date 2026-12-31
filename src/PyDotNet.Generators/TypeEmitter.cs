@@ -25,7 +25,12 @@ namespace PyDotNet.Generators;
 /// </para>
 /// </remarks>
 internal sealed class TypeEmitter(
-    INamedTypeSymbol type, int index, TypeMapping mapping, List<Diagnostic> diagnostics, ForeignExport? foreign = null)
+    INamedTypeSymbol type,
+    int index,
+    TypeMapping mapping,
+    List<Diagnostic> diagnostics,
+    ForeignExport? foreign = null,
+    INamedTypeSymbol? exportedBase = null)
 {
     // Func and Action carry at most 16 parameters.
     private const int MaxDelegateParameters = 16;
@@ -81,7 +86,7 @@ internal sealed class TypeEmitter(
         var overloads = new Dictionary<string, List<IMethodSymbol>>(StringComparer.Ordinal);
         var overloadOrder = new List<string>();
 
-        foreach (var member in type.GetMembers())
+        foreach (var member in Members())
         {
             if (!IsCandidate(member))
             {
@@ -136,6 +141,7 @@ internal sealed class TypeEmitter(
         Registration = new StringBuilder()
             .Append("                    new global::PyDotNet.Exports.PyExportedType(\n")
             .Append("                        typeof(").Append(TypeName).Append("),\n")
+            .Append("                        ").Append(exportedBase is null ? "null" : "typeof(" + exportedBase.ToDisplayString(_qualified) + ")").Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(PythonName)).Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(doc)).Append(",\n")
             .Append("                        ").Append(_constructor).Append(",\n")
@@ -146,7 +152,13 @@ internal sealed class TypeEmitter(
             .ToString();
 
         var stub = new StringBuilder();
-        stub.Append("class ").Append(PythonName).Append(":\n");
+        stub.Append("class ").Append(PythonName);
+        if (exportedBase is not null)
+        {
+            stub.Append('(').Append(mapping.ExportedName(exportedBase)).Append(')');
+        }
+
+        stub.Append(":\n");
         if (doc is not null)
         {
             stub.Append(Docstring(doc, "    "));
@@ -164,6 +176,72 @@ internal sealed class TypeEmitter(
         Stub = stub.ToString();
 
         return !_failed;
+    }
+
+    /// <summary>
+    /// The class's own members, then those it inherits from base classes that are not
+    /// exported themselves: up to the nearest exported base, whose Python class this one
+    /// derives from and so already has them. Only bases declared in the same assembly
+    /// contribute, since their author can mark or fix the members; a base from another
+    /// assembly reaches Python by being exported itself. A foreign class gets its own
+    /// members only. Members a more derived class overrides or hides are left out.
+    /// </summary>
+    private List<ISymbol> Members()
+    {
+        var members = type.GetMembers().ToList();
+        if (foreign is not null)
+        {
+            return members;
+        }
+
+        for (var current = type.BaseType;
+             current is not null &&
+             current.SpecialType != SpecialType.System_Object &&
+             !SymbolEqualityComparer.Default.Equals(current, exportedBase) &&
+             SymbolEqualityComparer.Default.Equals(current.ContainingAssembly, type.ContainingAssembly);
+             current = current.BaseType)
+        {
+            var inherited = current.GetMembers()
+                .Where(m => m is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor })
+                .Where(m => !IsOverriddenOrHidden(m, members))
+                .ToList();
+            members.AddRange(inherited);
+        }
+
+        return members;
+    }
+
+    private static bool IsOverriddenOrHidden(ISymbol member, List<ISymbol> derived)
+    {
+        foreach (var other in derived)
+        {
+            if (other.Name != member.Name || other.Kind != member.Kind)
+            {
+                continue;
+            }
+
+            if (member is not IMethodSymbol method)
+            {
+                return true; // a property or field of the same name overrides or hides it
+            }
+
+            var candidate = (IMethodSymbol)other;
+            for (var overridden = candidate.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+            {
+                if (SymbolEqualityComparer.Default.Equals(overridden.OriginalDefinition, method.OriginalDefinition))
+                {
+                    return true;
+                }
+            }
+
+            if (candidate.Parameters.Length == method.Parameters.Length &&
+                candidate.Parameters.Zip(method.Parameters, (a, b) => SymbolEqualityComparer.Default.Equals(a.Type, b.Type)).All(same => same))
+            {
+                return true; // hidden with new
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Whether a member is considered for projection at all.</summary>
@@ -302,10 +380,6 @@ internal sealed class TypeEmitter(
         if (type.TypeKind != TypeKind.Class)
         {
             reason = "only classes can be exported";
-        }
-        else if (type.IsAbstract && !type.IsStatic)
-        {
-            reason = "abstract classes cannot be exported";
         }
         else if (type.IsGenericType)
         {
