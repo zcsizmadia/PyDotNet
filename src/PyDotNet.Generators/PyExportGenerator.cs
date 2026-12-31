@@ -129,6 +129,17 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
         var stub = BuildStub(compilation.AssemblyName ?? module, emitters, mapping);
         output.AddSource("PyDotNetExports.g.cs", BuildSource(compilation.AssemblyName ?? module, module, stub, emitters));
+
+        // The conversions the exported signatures need under NativeAOT. ConversionGenerator
+        // can't see them: generators don't see each other's output, and these signatures are
+        // only spelled out in the delegates generated above.
+        var conversions = ConversionGenerator.ForMembers(emitters.SelectMany(e => e.Exported), compilation);
+        if (conversions.Count > 0 && ConversionGenerator.Available(compilation))
+        {
+            output.AddSource(
+                "PyDotNetExports.Conversions.g.cs",
+                ConversionGenerator.BuildSource("PyExportConversionRegistration", conversions));
+        }
     }
 
     /// <summary>

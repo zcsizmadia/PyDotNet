@@ -38,7 +38,8 @@ previously published version, and the build fails on an unintended breaking API 
   trim or AOT warnings. The conversions PyDotNet used to build by reflection (lists, arrays and
   tuples over an element type, the `Task<T>` a callback returns, value-type defaults) are now
   written at build time by a source generator shipped in the PyDotNet package, from the type
-  arguments of calls into PyDotNet and the signatures of delegates passed to it.
+  arguments of calls into PyDotNet, the signatures of delegates passed to it, and the
+  signatures of `[PyExport]` members.
   `[assembly: PyConversion(typeof(T))]` names types it can't see. Under the JIT, conversions
   it didn't generate are still built on first use; under NativeAOT they throw a
   `NotSupportedException` naming the type. CI publishes and runs a NativeAOT app on Linux,

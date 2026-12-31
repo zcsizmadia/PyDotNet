@@ -33,6 +33,7 @@ internal static class GeneratorHarness
         ImmutableArray<Diagnostic> generatorDiagnostics,
         ImmutableArray<Diagnostic> compilationDiagnostics,
         string? source,
+        string? conversions,
         Compilation compilation)
     {
         /// <summary>What the generator reported.</summary>
@@ -43,6 +44,12 @@ internal static class GeneratorHarness
 
         /// <summary>The generated C#, or null if nothing was generated.</summary>
         internal string? Source { get; } = source;
+
+        /// <summary>
+        /// The NativeAOT conversion registrations <see cref="PyExportGenerator"/> emits beside
+        /// the exports, or null if their signatures need none.
+        /// </summary>
+        internal string? Conversions { get; } = conversions;
 
         internal Compilation Compilation { get; } = compilation;
 
@@ -94,9 +101,11 @@ internal static class GeneratorHarness
 
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
 
-        var generated = driver.GetRunResult().GeneratedTrees.SingleOrDefault()?.ToString();
+        var trees = driver.GetRunResult().GeneratedTrees;
+        var conversions = trees.SingleOrDefault(t => t.FilePath.EndsWith("PyDotNetExports.Conversions.g.cs", StringComparison.Ordinal));
+        var generated = trees.Where(t => t != conversions).SingleOrDefault()?.ToString();
         var errors = output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
 
-        return new Result(diagnostics, errors, generated, output);
+        return new Result(diagnostics, errors, generated, conversions?.ToString(), output);
     }
 }

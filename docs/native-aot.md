@@ -32,7 +32,10 @@ comes with the PyDotNet package, writes them at build time instead. It looks at:
 - the type arguments of every call into PyDotNet, such as `As<List<int>>()` or
   `Call<(string, double)>(...)`;
 - the parameter types of every delegate passed to PyDotNet, such as the `List<int>` in
-  `PyObject.FromDelegate(new Func<List<int>, int>(...))`, and the `Task<T>` it returns.
+  `PyObject.FromDelegate(new Func<List<int>, int>(...))`, and the `Task<T>` it returns;
+- the parameter, property and field types of `[PyExport]` classes, and the `Task<T>` their
+  methods return. (Python calling exported classes runs on the JIT today; these keep the
+  exported assembly ready for an AOT host, and are checked with the reflection fallback off.)
 
 It follows each type into its parts, so `List<(string, long[])>` also covers the tuple and
 the array. Nothing needs to be written by hand for code like this:
