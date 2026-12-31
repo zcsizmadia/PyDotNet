@@ -92,11 +92,18 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             candidates.Add((type, export));
         }
 
+        // Bases first, so each Python class is built after the class it derives from, and
+        // the stub defines a base before using it. OrderBy is stable, so classes at the same
+        // depth keep their order.
+        candidates = candidates.OrderBy(c => Depth(c.Type)).ToList();
+        var exportedTypes = new HashSet<INamedTypeSymbol>(candidates.Select(c => c.Type), SymbolEqualityComparer.Default);
+
         var classNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
 
         foreach (var (symbol, export) in candidates)
         {
-            var emitter = new TypeEmitter(symbol, emitters.Count, mapping, diagnostics, export);
+            var emitter = new TypeEmitter(
+                symbol, emitters.Count, mapping, diagnostics, export, NearestExportedBase(symbol, exportedTypes));
             if (!emitter.Analyze())
             {
                 continue;
@@ -140,6 +147,34 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 "PyDotNetExports.Conversions.g.cs",
                 ConversionGenerator.BuildSource("PyExportConversionRegistration", conversions));
         }
+    }
+
+    private static int Depth(INamedTypeSymbol type)
+    {
+        var depth = 0;
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            depth++;
+        }
+
+        return depth;
+    }
+
+    /// <summary>
+    /// The nearest base class this module also exports, whose Python class the class's
+    /// Python class derives from.
+    /// </summary>
+    private static INamedTypeSymbol? NearestExportedBase(INamedTypeSymbol type, HashSet<INamedTypeSymbol> exported)
+    {
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (exported.Contains(current))
+            {
+                return current;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

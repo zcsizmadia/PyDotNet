@@ -45,7 +45,8 @@ class LoadTests(unittest.TestCase):
 
     def test_load_returns_the_named_module(self):
         self.assertEqual(self.module.__name__, "hosting_testlib")
-        self.assertEqual(self.module.__all__, ["Calculator", "StringBuilder"])
+        self.assertEqual(
+            self.module.__all__, ["Calculator", "Circle", "Shape", "Shapes", "Square", "StringBuilder"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -371,6 +372,55 @@ class DLPackTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class HierarchyTests(unittest.TestCase):
+    """Exported classes derive from their exported .NET bases (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_python_classes_mirror_the_net_hierarchy(self):
+        lib = self.lib
+        self.assertTrue(issubclass(lib.Circle, lib.Shape))
+        self.assertTrue(issubclass(lib.Square, lib.Shape))
+        self.assertIsInstance(lib.Circle(1.0), lib.Shape)
+
+    def test_an_abstract_base_cannot_be_constructed(self):
+        with self.assertRaises(TypeError):
+            self.lib.Shape()
+
+    def test_base_members_dispatch_to_the_runtime_type(self):
+        circle = self.lib.Circle(2.0)
+        self.assertEqual(circle.area(), 12.0)
+        self.assertEqual(circle.double_area(), 24.0)   # declared on Shape
+        self.assertEqual(circle.kind, "round")         # overridden
+        self.assertEqual(self.lib.Square(3.0).kind, "shape")
+
+    def test_members_of_a_base_that_is_not_exported_are_on_the_class(self):
+        circle = self.lib.Circle(1.0)
+        self.assertEqual(circle.name, "circle")
+        self.assertEqual(circle.describe(), "circle (round)")
+        self.assertFalse(hasattr(self.lib.Square(1.0), "describe"))
+
+    def test_an_object_typed_as_its_base_arrives_as_its_own_class(self):
+        lib = self.lib
+        self.assertIs(type(lib.Shapes.make("circle")), lib.Circle)
+        self.assertIs(type(lib.Shapes.make("square")), lib.Square)
+        # ColouredSquare isn't exported: the nearest exported class, with its overrides.
+        red = lib.Shapes.make("red")
+        self.assertIs(type(red), lib.Square)
+        self.assertEqual(red.kind, "red square")
+
+    def test_derived_instances_pass_where_the_base_is_expected(self):
+        lib = self.lib
+        self.assertEqual(lib.Shapes.total_area([lib.Circle(1.0), lib.Square(2.0)]), 7.0)
+
+    def test_exported_classes_still_cannot_be_subclassed_in_python(self):
+        with self.assertRaises(TypeError):
+            class Mine(self.lib.Shape):  # noqa: F841
+                pass
+
+
 class StubTests(unittest.TestCase):
 
     def test_stub_is_the_generated_one(self):

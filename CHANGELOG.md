@@ -9,6 +9,15 @@ previously published version, and the build fails on an unintended breaking API 
 
 ## [Unreleased]
 
+### Added
+
+- **Exports: class hierarchies.** An exported class's Python class derives from the nearest
+  base class the same assembly exports, so `isinstance` and `issubclass` follow .NET, and
+  base-class methods dispatch to overrides. Members inherited from bases that aren't exported
+  are projected too, when those bases are in the same assembly. Abstract classes can be
+  exported (no constructor), and the `.pyi` stub declares the hierarchy.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+
 ## [2.0.0] — 2026-12-31
 
 ### Upgrading from 1.x

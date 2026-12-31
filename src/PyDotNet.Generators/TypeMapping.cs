@@ -22,6 +22,10 @@ internal sealed class TypeMapping(string currentModule)
     /// </summary>
     internal Dictionary<ITypeSymbol, string> ForeignExports { get; } = new(SymbolEqualityComparer.Default);
 
+    /// <summary>The Python name of a class this module exports.</summary>
+    internal string ExportedName(INamedTypeSymbol type) =>
+        ForeignExports.TryGetValue(type, out var name) ? name : Naming.ExplicitName(type) ?? type.Name;
+
     /// <summary>
     /// The stub spelling of <paramref name="type"/> as a parameter, or <see langword="null"/>
     /// if a Python value cannot be converted to it.

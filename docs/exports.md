@@ -133,7 +133,7 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 
 | | |
 |---|---|
-| PYX001 | Structs, interfaces, abstract, generic or nested classes |
+| PYX001 | Structs, interfaces, generic or nested classes |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
 | PYX004 | A parameter type that neither converts nor fits in a handle |
@@ -152,10 +152,59 @@ it another Python name.
 These rules are for classes you own. A class you do not own is exported differently, and
 its unsupported members are left out instead (see below).
 
-Not covered yet:
+Not covered yet: subclassing an exported class from Python.
 
-- inherited members (only members the class declares are projected);
-- subclassing an exported class from Python.
+## Class hierarchies
+
+Exported classes keep their .NET inheritance in Python. A class's Python base is the
+nearest base class the same assembly also exports:
+
+```csharp
+[PyExport]
+public abstract class Shape
+{
+    public abstract double Area();
+    public double DoubleArea() => 2 * Area();
+}
+
+public abstract class NamedShape(string name) : Shape   // not exported
+{
+    public string Name { get; } = name;
+}
+
+[PyExport]
+public sealed class Circle(double radius) : NamedShape("circle")
+{
+    public override double Area() => 3.14159 * radius * radius;
+}
+
+[PyExport]
+public static class Shapes
+{
+    public static Shape Make() => new Circle(1);
+}
+```
+
+```python
+issubclass(Circle, Shape)          # True
+circle = Circle(2.0)
+circle.double_area()               # declared on Shape, calls Circle's Area
+circle.name                        # from NamedShape, which isn't exported
+type(Shapes.make())                # Circle, though the method returns Shape
+Shape()                            # TypeError: an abstract class has no constructor
+```
+
+- **Members come from the class and its bases.** The Python class inherits the members of
+  its exported base. Members of bases that aren't exported, between the class and that
+  base, are projected on the class itself. Overridden and hidden members appear once.
+- **Only bases in the same assembly contribute members.** A base from another assembly,
+  such as `Exception`, adds nothing. To reach its members, export it too with
+  `[assembly: PyExport(typeof(...))]`, and it becomes the Python base class.
+- **Objects arrive as their own class.** A method typed to return `Shape` gives Python a
+  `Circle` when it returns one. An instance of a class that isn't exported arrives as its
+  nearest exported base, and its overrides still run.
+- **Abstract classes** can be exported, without a constructor.
+- **The stub** declares the same hierarchy, such as `class Circle(Shape):`.
 
 ## Classes you do not own
 
