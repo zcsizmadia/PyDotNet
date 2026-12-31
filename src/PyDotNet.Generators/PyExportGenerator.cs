@@ -145,15 +145,18 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         // Bases first, so each Python class is built after the class it derives from, and
         // the stub defines a base before using it. OrderBy is stable, so classes at the same
         // depth keep their order.
-        candidates = candidates.OrderBy(c => Depth(c.Type)).ToList();
+        var depths = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        candidates = candidates.OrderBy(c => Depth(c.Type, depths)).ToList();
         var exportedTypes = new HashSet<INamedTypeSymbol>(candidates.Select(c => c.Type), SymbolEqualityComparer.Default);
 
         var classNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
 
         foreach (var (symbol, export) in candidates)
         {
+            var exportedBase = symbol.TypeKind == TypeKind.Class ? NearestExportedBase(symbol, exportedTypes) : null;
             var emitter = new TypeEmitter(
-                symbol, emitters.Count, mapping, diagnostics, export, NearestExportedBase(symbol, exportedTypes));
+                symbol, emitters.Count, mapping, diagnostics, export, exportedBase,
+                ExportedInterfaces(symbol, exportedBase, exportedTypes));
             if (!emitter.Analyze())
             {
                 continue;
@@ -228,7 +231,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 .Prepend(compilation.Assembly);
             types = assemblies
                 .SelectMany(a => AllTypes(a.GlobalNamespace))
-                .Where(t => t.TypeKind == TypeKind.Class && DerivesFrom(t, root));
+                .Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface && DerivesFrom(t, root));
         }
         else
         {
@@ -238,7 +241,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 ns = ns?.GetNamespaceMembers().FirstOrDefault(n => n.Name == part);
             }
 
-            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind == TypeKind.Class);
+            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface);
         }
 
         return types
@@ -281,6 +284,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
     private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol root)
     {
+        if (root.TypeKind == TypeKind.Interface)
+        {
+            return type.AllInterfaces.Contains(root, SymbolEqualityComparer.Default);
+        }
+
         for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
             if (SymbolEqualityComparer.Default.Equals(current, root))
@@ -331,15 +339,54 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static int Depth(INamedTypeSymbol type)
+    /// <summary>
+    /// How far a type is from having no base class or interface, so that ordering by it
+    /// puts every base class and interface before the types deriving from it.
+    /// </summary>
+    private static int Depth(INamedTypeSymbol type, Dictionary<INamedTypeSymbol, int> depths)
     {
-        var depth = 0;
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        if (depths.TryGetValue(type, out var known))
         {
-            depth++;
+            return known;
         }
 
+        var depth = 0;
+        if (type.BaseType is { } baseType)
+        {
+            depth = Depth(baseType, depths) + 1;
+        }
+
+        foreach (var implemented in type.Interfaces)
+        {
+            depth = Math.Max(depth, Depth(implemented, depths) + 1);
+        }
+
+        depths[type] = depth;
         return depth;
+    }
+
+    /// <summary>
+    /// The exported interfaces a type's Python class derives from, besides its base class:
+    /// those it implements that its exported base does not already, leaving out any that
+    /// another in the list derives from, so the Python bases are the fewest that give
+    /// <c>isinstance</c> its .NET answer.
+    /// </summary>
+    private static List<INamedTypeSymbol> ExportedInterfaces(
+        INamedTypeSymbol type, INamedTypeSymbol? exportedBase, HashSet<INamedTypeSymbol> exported)
+    {
+        var inherited = exportedBase is null
+            ? new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            : new HashSet<INamedTypeSymbol>(exportedBase.AllInterfaces, SymbolEqualityComparer.Default);
+
+        var candidates = type.AllInterfaces
+            .Where(i => exported.Contains(i) && !inherited.Contains(i))
+            .ToList();
+
+        return candidates
+            .Where(i => !candidates.Any(other =>
+                !SymbolEqualityComparer.Default.Equals(other, i) &&
+                other.AllInterfaces.Contains(i, SymbolEqualityComparer.Default)))
+            .ToList();
     }
 
     /// <summary>
@@ -429,7 +476,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
             if (exported is not INamedTypeSymbol named)
             {
-                Reject(exported.ToDisplayString(), "only classes can be exported");
+                Reject(exported.ToDisplayString(), "only classes and interfaces can be exported");
                 continue;
             }
 

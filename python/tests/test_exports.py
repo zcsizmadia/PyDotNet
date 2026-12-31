@@ -47,8 +47,9 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(self.module.__name__, "hosting_testlib")
         self.assertEqual(
             self.module.__all__,
-            ["Calculator", "Circle", "Distance", "Expression", "Number", "Point", "Product",
-             "Shape", "Shapes", "Square", "StringBuilder", "Sum"])
+            ["Bank", "Calculator", "Circle", "Distance", "Expression", "IAccount", "IAudited",
+             "IIdentified", "Number", "Point", "Product", "Shape", "Shapes", "Square",
+             "StringBuilder", "Sum", "Vault"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -467,6 +468,54 @@ class PatternTests(unittest.TestCase):
     def test_a_namespace_pattern_exports_its_classes(self):
         lib = self.lib
         self.assertEqual(lib.Distance.manhattan(lib.Point(0.0, 0.0), lib.Point(3.0, 4.0)), 7.0)
+
+
+class InterfaceTests(unittest.TestCase):
+    """Exported interfaces, implemented explicitly by classes Python never sees (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_interfaces_derive_from_their_exported_bases(self):
+        self.assertTrue(issubclass(self.lib.IAccount, self.lib.IIdentified))
+
+    def test_an_internal_implementation_arrives_as_its_interfaces(self):
+        lib = self.lib
+        account = lib.Bank.open("a-1")
+        self.assertIsInstance(account, lib.IAccount)
+        self.assertIsInstance(account, lib.IIdentified)
+        self.assertIsInstance(account, lib.IAudited)   # implemented, though not declared
+        self.assertIs(type(lib.Bank.open("a-2")), type(account))   # one class per .NET type
+
+    def test_explicit_implementations_are_called_without_a_cast(self):
+        account = self.lib.Bank.open("a-1")
+        account.deposit(5.0)
+        account.deposit(2.5)
+        self.assertEqual(account.id, "a-1")
+        self.assertEqual(account.balance, 7.5)
+        self.assertEqual(account.changes, 2)
+
+    def test_an_exported_class_derives_from_its_interfaces(self):
+        lib = self.lib
+        self.assertTrue(issubclass(lib.Vault, lib.IAccount))
+        vault = lib.Vault()
+        vault.deposit(1.0)
+        self.assertEqual(vault.balance, 2.0)
+        self.assertFalse(vault.locked)
+
+    def test_interface_typed_parameters_take_any_implementation(self):
+        lib = self.lib
+        account = lib.Bank.open("a-3")
+        account.deposit(3.0)
+        vault = lib.Vault()
+        vault.deposit(1.0)
+        self.assertEqual(lib.Bank.total([account, vault]), 5.0)
+        self.assertEqual(lib.Bank.describe(vault), "#vault")
+
+    def test_an_interface_cannot_be_instantiated(self):
+        with self.assertRaises(TypeError):
+            self.lib.IAccount()
 
 
 class StubTests(unittest.TestCase):

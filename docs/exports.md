@@ -133,7 +133,7 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 
 | | |
 |---|---|
-| PYX001 | Structs, interfaces, generic or nested classes |
+| PYX001 | Structs, generic types, nested classes and interfaces |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
 | PYX004 | A parameter type that neither converts nor fits in a handle |
@@ -208,6 +208,52 @@ Shape()                            # TypeError: an abstract class has no constru
 - **Abstract classes** can be exported, without a constructor.
 - **The stub** declares the same hierarchy, such as `class Circle(Shape):`.
 
+### Interfaces
+
+An interface is exported like a class, and becomes a Python class whose methods call
+through the interface:
+
+```csharp
+[PyExport]
+public interface IAccount
+{
+    double Balance { get; }
+    void Deposit(double amount);
+}
+
+internal sealed class Account : IAccount           // never exported
+{
+    private double _balance;
+    double IAccount.Balance => _balance;            // explicit implementations
+    void IAccount.Deposit(double amount) => _balance += amount;
+}
+
+[PyExport]
+public static class Bank
+{
+    public static IAccount Open() => new Account();
+}
+```
+
+```python
+account = Bank.open()
+account.deposit(5.0)               # no cast: the call goes through IAccount
+isinstance(account, IAccount)      # True
+```
+
+- **Explicit implementations work**, because the generated code calls the interface, not
+  the class. The implementing class doesn't need to be exported, or even public.
+- **`isinstance` follows .NET.** An exported class's Python class also derives from the
+  exported interfaces it implements, and an exported interface from its exported base
+  interfaces. An object whose class isn't exported arrives as a class made for it once,
+  deriving from its nearest exported base class and every exported interface it implements.
+- **Members of base interfaces that aren't exported** are on the interface's Python class,
+  when they are declared in the same assembly.
+- **Not supported:** static abstract and static virtual members, which can only be called
+  through a type parameter (PYX003). An interface has no constructor.
+- With **`IncludeDerived`** on an interface, the pattern exports the classes and interfaces
+  that implement it.
+
 ### Exporting a hierarchy or a namespace at once
 
 Rather than marking each class, name the root of a hierarchy, or a namespace:
@@ -223,7 +269,7 @@ public abstract class Expression { /* ... */ }
 - **`IncludeDerived`** finds derived classes in this assembly and in every referenced
   assembly that references the root's. A root in the framework, such as `Exception`,
   searches every reference, so prefer a root of your own.
-- **A namespace pattern** takes the public classes declared in that namespace. Nested
+- **A namespace pattern** takes the public classes and interfaces declared in that namespace. Nested
   namespaces are not included: name each one.
 - **Rules by origin.** A class declared in this assembly follows the rules for `[PyExport]`
   classes: `[PyName]` and `[PyIgnore]` apply, and an unsupported member is an error. A class
@@ -303,7 +349,7 @@ and `StringBuilder()` is the parameterless constructor.
 - **Abstract classes** have no `__init__`. Their value is in the instances .NET returns:
   a `MemoryStream` returned from a method typed `Stream` arrives as the exported `Stream`.
 - **Build errors (PYX001):**
-  - structs, interfaces, enums, arrays and open generics;
+  - structs, enums, arrays and open generics;
   - classes PyDotNet already converts, such as `string` or `List<T>`, since exporting
     one would replace its conversion everywhere;
   - a class exported twice, or also marked `[PyExport]` where it is declared.

@@ -127,7 +127,7 @@ internal static class Diagnostics
     internal static readonly DiagnosticDescriptor ClassesIncluded = new(
         "PYX014",
         "Classes exported by a pattern",
-        "{0} exports {1} class(es): {2}",
+        "{0} exports {1} type(s): {2}",
         Category,
         DiagnosticSeverity.Info,
         isEnabledByDefault: true);

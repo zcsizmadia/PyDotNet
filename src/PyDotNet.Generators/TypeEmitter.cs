@@ -30,8 +30,11 @@ internal sealed class TypeEmitter(
     TypeMapping mapping,
     List<Diagnostic> diagnostics,
     ForeignExport? foreign = null,
-    INamedTypeSymbol? exportedBase = null)
+    INamedTypeSymbol? exportedBase = null,
+    IReadOnlyList<INamedTypeSymbol>? exportedInterfaces = null)
 {
+    private readonly IReadOnlyList<INamedTypeSymbol> _interfaces = exportedInterfaces ?? [];
+
     // Func and Action carry at most 16 parameters.
     private const int MaxDelegateParameters = 16;
 
@@ -93,6 +96,14 @@ internal sealed class TypeEmitter(
                 continue;
             }
 
+            // A static abstract or virtual interface member is reached through a type
+            // parameter constrained to the interface, which Python has no way to name.
+            if (type.TypeKind == TypeKind.Interface && member.IsStatic && (member.IsAbstract || member.IsVirtual))
+            {
+                Report(Diagnostics.UnsupportedMember, member, Label(member), "static abstract and virtual interface members are not supported");
+                continue;
+            }
+
             _exported.Add(member);
             switch (member)
             {
@@ -142,6 +153,9 @@ internal sealed class TypeEmitter(
             .Append("                    new global::PyDotNet.Exports.PyExportedType(\n")
             .Append("                        typeof(").Append(TypeName).Append("),\n")
             .Append("                        ").Append(exportedBase is null ? "null" : "typeof(" + exportedBase.ToDisplayString(_qualified) + ")").Append(",\n")
+            .Append("                        ").Append(_interfaces.Count == 0
+                ? "null"
+                : "new global::System.Type[] { " + string.Join(", ", _interfaces.Select(i => "typeof(" + i.ToDisplayString(_qualified) + ")")) + " }").Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(PythonName)).Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(doc)).Append(",\n")
             .Append("                        ").Append(_constructor).Append(",\n")
@@ -153,9 +167,10 @@ internal sealed class TypeEmitter(
 
         var stub = new StringBuilder();
         stub.Append("class ").Append(PythonName);
-        if (exportedBase is not null)
+        var bases = (exportedBase is null ? [] : new[] { exportedBase }).Concat(_interfaces).ToList();
+        if (bases.Count > 0)
         {
-            stub.Append('(').Append(mapping.ExportedName(exportedBase)).Append(')');
+            stub.Append('(').Append(string.Join(", ", bases.Select(mapping.ExportedName))).Append(')');
         }
 
         stub.Append(":\n");
@@ -191,6 +206,23 @@ internal sealed class TypeEmitter(
         var members = type.GetMembers().ToList();
         if (foreign is not null)
         {
+            return members;
+        }
+
+        if (type.TypeKind == TypeKind.Interface)
+        {
+            // Python inherits the exported base interfaces' members; the rest are added here.
+            var exportedAncestors = new HashSet<INamedTypeSymbol>(
+                _interfaces.SelectMany(i => i.AllInterfaces.Prepend(i)), SymbolEqualityComparer.Default);
+            foreach (var inherited in type.AllInterfaces)
+            {
+                if (!exportedAncestors.Contains(inherited) &&
+                    SymbolEqualityComparer.Default.Equals(inherited.ContainingAssembly, type.ContainingAssembly))
+                {
+                    members.AddRange(inherited.GetMembers().Where(m => !IsOverriddenOrHidden(m, members)));
+                }
+            }
+
             return members;
         }
 
@@ -377,9 +409,9 @@ internal sealed class TypeEmitter(
 
         string? reason = null;
 
-        if (type.TypeKind != TypeKind.Class)
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface))
         {
-            reason = "only classes can be exported";
+            reason = "only classes and interfaces can be exported";
         }
         else if (type.IsGenericType)
         {
@@ -411,9 +443,9 @@ internal sealed class TypeEmitter(
     {
         string? reason = null;
 
-        if (type.TypeKind != TypeKind.Class)
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface))
         {
-            reason = "only classes can be exported";
+            reason = "only classes and interfaces can be exported";
         }
         else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
         {

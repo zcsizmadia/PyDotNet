@@ -23,6 +23,13 @@ previously published version, and the build fails on an unintended breaking API 
   exports the public classes in a namespace. Classes that can't be exported are skipped and
   reported as information (PYX015), and each pattern reports what it exported (PYX014).
   ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: interfaces.** `[PyExport]` on an interface, or `typeof` an interface on the
+  assembly, exports it as a Python class whose methods call through the interface, so
+  explicitly implemented members work without a cast and the implementing class needn't be
+  exported. Classes derive from the exported interfaces they implement in Python too, and an
+  object of a class that isn't exported arrives as a class deriving from its nearest exported
+  base and its exported interfaces, so `isinstance` follows .NET.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
 
 ## [2.0.0] — 2026-12-31
 

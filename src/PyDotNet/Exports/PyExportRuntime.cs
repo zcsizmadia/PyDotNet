@@ -196,6 +196,15 @@ internal static unsafe class PyExportRuntime
             function.__doc__ = doc
             return staticmethod(function)
 
+        def _combine(name, module_name, bases):
+            # An object whose own class is not exported but implements exported interfaces:
+            # its nearest exported class together with those interfaces.
+            ns = {'__module__': module_name, '__qualname__': name, '__slots__': (), '__new__': ClrObject.__new__}
+            try:
+                return type(name, tuple(bases), ns, _pydotnet_export=True)
+            except TypeError:
+                return bases[0]  # no consistent method resolution order; keep the first
+
         def _install(module_name, types):
             module = _sys.modules.get(module_name)
             if module is None:
@@ -206,7 +215,7 @@ internal static unsafe class PyExportRuntime
                     "name is already imported")
             module.__pydotnet_exports__ = True
             classes = []
-            for name, doc, ctor, members, base in types:
+            for name, doc, ctor, members, base_indices in types:
                 ns = {'__module__': module_name, '__qualname__': name, '__doc__': doc, '__slots__': ()}
                 # A class without a public constructor must not inherit its base's.
                 ns['__new__'] = _constructor(ctor) if ctor is not None else ClrObject.__new__
@@ -222,7 +231,7 @@ internal static unsafe class PyExportRuntime
                         ns[member] = first
                     elif kind == 'str':
                         ns['__str__'] = _method(first, '__str__', qualname, None)
-                bases = (classes[base],) if base is not None else (ClrObject,)
+                bases = tuple(classes[i] for i in base_indices) or (ClrObject,)
                 cls = type(name, bases, ns, _pydotnet_export=True)
                 setattr(module, name, cls)
                 classes.append(cls)
@@ -254,6 +263,10 @@ internal static unsafe class PyExportRuntime
 
     private static volatile bool _hasExports;
 
+    /// <summary>Every registered interface; replaced, never changed, so readers need no lock.</summary>
+    private static volatile Type[] _interfaces = [];
+    private static readonly object _interfaceSync = new();
+
     /// <summary>
     /// Serializes installation. The GIL is not enough: a free-threaded interpreter does not
     /// have one, and a GIL-enabled one hands it to other threads while installation runs
@@ -263,6 +276,9 @@ internal static unsafe class PyExportRuntime
 
     // Per runtime: Python objects owned here, released by ReleaseCache at shutdown.
     private static readonly ConcurrentDictionary<Type, IntPtr> _classes = new();
+
+    // Python classes made for types that are not exported but implement exported interfaces.
+    private static readonly ConcurrentDictionary<Type, IntPtr> _combined = new();
     private static readonly HashSet<string> _installed = new(StringComparer.Ordinal);
     private static IntPtr _baseClass;
     private static IntPtr _handleClass;
@@ -288,6 +304,13 @@ internal static unsafe class PyExportRuntime
         foreach (var type in types)
         {
             _types[type.Type] = _modules[module];
+            if (type.Type.IsInterface)
+            {
+                lock (_interfaceSync)
+                {
+                    _interfaces = [.. _interfaces, type.Type];
+                }
+            }
         }
 
         _hasExports = true;
@@ -382,21 +405,22 @@ internal static unsafe class PyExportRuntime
                 ? null
                 : Callable(type.Constructor, type.Name, owned);
 
-            // The generator lists bases before the classes deriving from them.
-            int? baseIndex = null;
-            if (type.BaseType is not null)
+            // The generator lists base classes and interfaces before the types deriving from
+            // them, so each is found among the types already described.
+            var bases = new List<object?>();
+            foreach (var baseType in type.Interfaces.Prepend(type.BaseType))
             {
-                for (var i = 0; i < types.Count; i++)
+                for (var i = 0; baseType is not null && i < types.Count; i++)
                 {
-                    if (module.Types[i].Type == type.BaseType)
+                    if (module.Types[i].Type == baseType)
                     {
-                        baseIndex = i;
+                        bases.Add(i);
                         break;
                     }
                 }
             }
 
-            types.Add((type.Name, type.Doc, constructor, members, baseIndex));
+            types.Add((type.Name, type.Doc, constructor, members, bases));
         }
 
         var classes = CallHelper("_install", [module.Name, types]);
@@ -605,6 +629,14 @@ internal static unsafe class PyExportRuntime
             }
         }
 
+        foreach (var exported in _interfaces)
+        {
+            if (exported.IsAssignableFrom(type))
+            {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -615,12 +647,19 @@ internal static unsafe class PyExportRuntime
     internal static IntPtr ToPython(object value)
     {
         var type = value.GetType();
+        if (_combined.TryGetValue(type, out var combined))
+        {
+            return Wrap(combined, value);
+        }
+
         IntPtr cls = IntPtr.Zero;
+        Type? exportedClass = null;
 
         for (var current = type; current is not null; current = current.BaseType)
         {
             if (_classes.TryGetValue(current, out cls))
             {
+                exportedClass = current;
                 break;
             }
 
@@ -632,12 +671,77 @@ internal static unsafe class PyExportRuntime
             }
         }
 
+        // Exported interfaces the object implements that its exported class, if any, does
+        // not: then it needs a class deriving from both.
+        List<Type>? extra = null;
+        foreach (var exported in _interfaces)
+        {
+            if (_classes.ContainsKey(exported) && exported.IsAssignableFrom(type) &&
+                (exportedClass is null || !exported.IsAssignableFrom(exportedClass)))
+            {
+                (extra ??= []).Add(exported);
+            }
+        }
+
+        if (extra is not null)
+        {
+            extra.RemoveAll(i => extra.Exists(j => j != i && i.IsAssignableFrom(j)));
+            cls = exportedClass is null && extra.Count == 1 ? _classes[extra[0]] : Combine(type, cls, extra);
+        }
+
         if (cls == IntPtr.Zero)
         {
             throw new PyInteropException($"Cannot convert .NET type '{type.FullName}' to Python.");
         }
 
         return Wrap(cls, value);
+    }
+
+    /// <summary>
+    /// The Python class for <paramref name="type"/>, which is not exported: one deriving
+    /// from its nearest exported class, if any, and the exported interfaces it adds. Made
+    /// once per type. The caller holds the GIL.
+    /// </summary>
+    private static IntPtr Combine(Type type, IntPtr exportedClass, List<Type> interfaces)
+    {
+        var owned = new List<PyObject>();
+        try
+        {
+            var bases = new List<object?>();
+            if (exportedClass != IntPtr.Zero)
+            {
+                bases.Add(Track(exportedClass));
+            }
+
+            foreach (var exported in interfaces)
+            {
+                bases.Add(Track(_classes[exported]));
+            }
+
+            var module = _types.TryGetValue(interfaces[0], out var exportingModule) ? exportingModule.Name : "pydotnet";
+            var cls = CallHelper("_combine", [type.Name, module, bases]);
+            if (!_combined.TryAdd(type, cls))
+            {
+                NativeMethods.Py_DecRef(cls);
+                cls = _combined[type];
+            }
+
+            return cls;
+        }
+        finally
+        {
+            foreach (var item in owned)
+            {
+                item.Dispose();
+            }
+        }
+
+        PyObject Track(IntPtr borrowed)
+        {
+            var item = PyObject.FromBorrowedReference(borrowed);
+            owned.Add(item);
+            return item;
+        }
     }
 
     /// <summary>
@@ -956,6 +1060,13 @@ internal static unsafe class PyExportRuntime
             }
 
             _classes.Clear();
+
+            foreach (var cls in _combined.Values)
+            {
+                NativeMethods.Py_DecRef(cls);
+            }
+
+            _combined.Clear();
             _installed.Clear();
 
             foreach (var helper in _helpers)

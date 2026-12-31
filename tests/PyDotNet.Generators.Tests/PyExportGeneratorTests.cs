@@ -336,7 +336,7 @@ public sealed class PyExportGeneratorTests
         await Assert.That(stub).DoesNotContain("class Box");
 
         var included = result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture);
-        await Assert.That(included).IsEqualTo("IncludeDerived on Node exports 3 class(es): Sample.Internal, Sample.Leaf, Sample.Pair");
+        await Assert.That(included).IsEqualTo("IncludeDerived on Node exports 3 type(s): Sample.Internal, Sample.Leaf, Sample.Pair");
         var skipped = result.GeneratorDiagnostics.Single(d => d.Id == "PYX015").GetMessage(CultureInfo.InvariantCulture);
         await Assert.That(skipped).StartsWith("'Sample.Box<T>' is not exported by IncludeDerived on Node: it is generic");
     }
@@ -400,9 +400,9 @@ public sealed class PyExportGeneratorTests
         await Assert.That(stub).Contains("class Point:");
         await Assert.That(stub).Contains("def between(a: Point, b: Point) -> float:");
         await Assert.That(stub).DoesNotContain("class Cube");
-        await Assert.That(stub).DoesNotContain("IShape");
+        await Assert.That(stub).Contains("class IShape:");
         await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
-            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 2 class(es): Geometry.Distance, Geometry.Point");
+            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 3 type(s): Geometry.Distance, Geometry.IShape, Geometry.Point");
     }
 
     [Test]
@@ -417,6 +417,104 @@ public sealed class PyExportGeneratorTests
             """);
 
         await Assert.That(result.Ids).IsEquivalentTo(["PYX001"]);
+    }
+
+    [Test]
+    public async Task Interfaces_AreExported_AndClassesDeriveFromThem()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public interface INamed
+            {
+                string Name { get; }
+            }
+
+            [PyExport]
+            public interface IAccount : INamed
+            {
+                double Balance { get; }
+                void Deposit(double amount);
+            }
+
+            public interface IHidden
+            {
+                int Secret();
+            }
+
+            [PyExport]
+            public interface IAudited : IHidden
+            {
+                int Changes { get; }
+            }
+
+            [PyExport]
+            public sealed class Vault : IAccount, IAudited
+            {
+                private double _balance;
+                string INamed.Name => "vault";
+                double IAccount.Balance => _balance;
+                void IAccount.Deposit(double amount) => _balance += amount;
+                int IAudited.Changes => 0;
+                int IHidden.Secret() => 42;
+                public static IAccount Open() => new Vault();
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class INamed:");
+        await Assert.That(stub).Contains("class IAccount(INamed):");
+        await Assert.That(stub).Contains("class Vault(IAccount, IAudited):");
+        await Assert.That(stub).Contains("def open() -> IAccount:");
+
+        // IHidden isn't exported, so IAudited carries its members.
+        var audited = stub.Substring(stub.IndexOf("class IAudited", StringComparison.Ordinal));
+        await Assert.That(audited.Substring(0, audited.IndexOf("\n\n\n", StringComparison.Ordinal))).Contains("def secret(self) -> int:");
+
+        // Explicit implementations are called through the interface.
+        await Assert.That(result.Source!).Contains("global::Sample.IAccount self, double amount");
+        await Assert.That(stub.IndexOf("class INamed:", StringComparison.Ordinal))
+            .IsLessThan(stub.IndexOf("class IAccount(INamed):", StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task Interfaces_StaticAbstractMembers_AreReported()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [PyExport]
+            public interface IParse
+            {
+                static abstract IParse Parse(string text);
+            }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX003"]);
+    }
+
+    [Test]
+    public async Task IncludeDerived_OnAnInterface_ExportsItsImplementations()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport(IncludeDerived = true)]
+            public interface IShape
+            {
+                double Area();
+            }
+
+            public sealed class Square(double side) : IShape
+            {
+                public double Area() => side * side;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Stub!).Contains("class Square(IShape):");
     }
 
     [Test]
@@ -461,7 +559,6 @@ public sealed class PyExportGeneratorTests
     [Arguments("[PyExport] public struct S { }")]
     [Arguments("[PyExport] public class G<T> { }")]
     [Arguments("public class Outer { [PyExport] public class Inner { } }")]
-    [Arguments("[PyExport] public interface I { }")]
     public async Task UnsupportedTypes_AreReported(string declaration)
     {
         var result = GeneratorHarness.Run(Usings + declaration);
@@ -782,9 +879,8 @@ public sealed class PyExportGeneratorTests
     [Arguments("[assembly: PyExport(typeof(List<>))]", "an open generic class cannot be exported")]
     [Arguments("[assembly: PyExport(typeof(string))]", "PyDotNet already converts it")]
     [Arguments("[assembly: PyExport(typeof(List<int>))]", "PyDotNet already converts it")]
-    [Arguments("[assembly: PyExport(typeof(IDisposable))]", "only classes can be exported")]
-    [Arguments("[assembly: PyExport(typeof(System.Text.Rune))]", "only classes can be exported")]
-    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes can be exported")]
+    [Arguments("[assembly: PyExport(typeof(System.Text.Rune))]", "only classes and interfaces can be exported")]
+    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes and interfaces can be exported")]
     [Arguments("[assembly: PyExport(typeof(Uri))][assembly: PyExport(typeof(Uri))]", "it is exported more than once")]
     [Arguments("[assembly: PyExport(typeof(Sample.Owned))]", "it is marked [PyExport] where it is declared")]
     [Arguments("[assembly: PyExport]", "name the class to export")]

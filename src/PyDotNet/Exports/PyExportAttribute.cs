@@ -1,8 +1,9 @@
 namespace PyDotNet.Exports;
 
 /// <summary>
-/// Exports a class to Python. The PyDotNet source generator projects it, at build time,
-/// as a Python class in the assembly's Python module.
+/// Exports a class or interface to Python. The PyDotNet source generator projects it, at
+/// build time, as a Python class in the assembly's Python module. An interface's methods
+/// are called through the interface, so explicit implementations work.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,7 +30,7 @@ namespace PyDotNet.Exports;
 /// <see cref="Ignore"/> apply only to this form.
 /// </para>
 /// </remarks>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
 public sealed class PyExportAttribute : Attribute
 {
     /// <summary>Exports the class the attribute is on.</summary>
@@ -46,7 +47,8 @@ public sealed class PyExportAttribute : Attribute
     public PyExportAttribute(Type type) => Type = type;
 
     /// <summary>
-    /// Exports every public class in a namespace, of this assembly and of referenced ones.
+    /// Exports every public class and interface in a namespace, of this assembly and of
+    /// referenced ones.
     /// Used on the assembly: <c>[assembly: PyExport("Contoso.Geometry.*")]</c>. Classes in
     /// nested namespaces are not included; name each namespace.
     /// </summary>
@@ -63,8 +65,9 @@ public sealed class PyExportAttribute : Attribute
     public string? Namespace { get; }
 
     /// <summary>
-    /// Also exports every class derived from this one, in this assembly and in referenced
-    /// assemblies, so a whole hierarchy is named by its root. Classes Python cannot reach,
+    /// Also exports every class derived from this one, or, on an interface, every class and
+    /// interface implementing it, in this assembly and in referenced assemblies, so a whole
+    /// hierarchy is named by its root. Classes Python cannot reach,
     /// such as another assembly's internal classes, are left out and arrive as their
     /// nearest exported base.
     /// </summary>
