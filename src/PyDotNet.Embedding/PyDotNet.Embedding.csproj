@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     The managed side of reverse hosting (#105, Phase 1 in #173): the entry points a Python
@@ -24,5 +24,29 @@
   <ItemGroup>
     <ProjectReference Include="../PyDotNet/PyDotNet.csproj" />
   </ItemGroup>
+
+  <!--
+    #105: the Python-hosted path loads PyDotNet and nothing else of it. These fail the build
+    if another reference creeps in: directly (a project or package reference that reaches the
+    output; analyzer-only and PrivateAssets="all" ones don't), or transitively (another
+    PyDotNet.* assembly, such as PyDotNet.DataFrames or PyDotNet.Extensions.Hosting, among the
+    resolved references).
+  -->
+  <Target Name="CheckEmbeddingDirectReferences" BeforeTargets="CollectPackageReferences;ResolveAssemblyReferences">
+    <ItemGroup>
+      <_EmbeddingDirectReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false' And '%(Filename)' != 'PyDotNet'" />
+      <_EmbeddingDirectReference Include="@(PackageReference)" Condition="'%(PackageReference.PrivateAssets)' != 'all' And '%(PackageReference.IsImplicitlyDefined)' != 'true'" />
+    </ItemGroup>
+    <Error Condition="'@(_EmbeddingDirectReference)' != ''"
+           Text="PyDotNet.Embedding must reference only PyDotNet (#105), but also references: @(_EmbeddingDirectReference, ', ')." />
+  </Target>
+
+  <Target Name="CheckEmbeddingResolvedReferences" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_EmbeddingOtherPyDotNet Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('PyDotNet.'))" />
+    </ItemGroup>
+    <Error Condition="'@(_EmbeddingOtherPyDotNet)' != ''"
+           Text="PyDotNet.Embedding must reference only PyDotNet (#105), but these reach it: @(_EmbeddingOtherPyDotNet->'%(Filename)', ', ')." />
+  </Target>
 
 </Project>

@@ -213,6 +213,27 @@ class SpanTests(unittest.TestCase):
         import array
         self.assertEqual(self.Calculator(1).add_all(array.array("d", [2.0, 3.0])), 6.0)
 
+    def test_span_is_the_buffers_own_memory(self):
+        # No copy: the span starts at the buffer's address, and writes through it land in
+        # the Python object.
+        import array
+        values = array.array("d", [1.0, 2.0, 3.0])
+        self.assertEqual(self.Calculator.address_of(values), values.buffer_info()[0])
+        self.Calculator.scale_in_place(values, 2.0)
+        self.assertEqual(list(values), [2.0, 4.0, 6.0])
+
+    def test_numpy_array_is_passed_without_copying(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is not installed")
+        values = np.arange(6, dtype=np.float64)
+        self.assertEqual(self.Calculator.address_of(values), values.ctypes.data)
+        tail = values[2:]                      # a view, offset into the same memory
+        self.assertEqual(self.Calculator.address_of(tail), tail.ctypes.data)
+        self.Calculator.scale_in_place(tail, 10.0)
+        self.assertEqual(values.tolist(), [0.0, 1.0, 20.0, 30.0, 40.0, 50.0])
+
     def test_wrong_element_type_is_a_type_error(self):
         import array
         with self.assertRaises(TypeError) as caught:

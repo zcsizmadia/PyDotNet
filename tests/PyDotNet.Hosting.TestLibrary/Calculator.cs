@@ -40,6 +40,24 @@ public sealed class Calculator(double start = 0)
 
     public static string Version() => typeof(Calculator).Assembly.GetName().Version?.ToString() ?? "?";
 
+    /// <summary>Where a buffer's first element is, to show a span reads it in place.</summary>
+    public static unsafe long AddressOf(ReadOnlySpan<double> values)
+    {
+        fixed (double* first = values)
+        {
+            return (long)first;
+        }
+    }
+
+    /// <summary>Multiplies every value of a buffer by factor, in place.</summary>
+    public static void ScaleInPlace(Span<double> values, double factor)
+    {
+        foreach (ref var value in values)
+        {
+            value *= factor;
+        }
+    }
+
     /// <summary>Adds every value in a buffer, read in place.</summary>
     public double AddAll(ReadOnlySpan<double> values)
     {

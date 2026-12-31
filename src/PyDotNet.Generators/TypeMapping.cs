@@ -221,7 +221,9 @@ internal sealed class TypeMapping(string currentModule)
 
     internal string SpanStub()
     {
-        Imports.Add("from collections.abc import Buffer");
+        // collections.abc.Buffer is new in Python 3.12, and the wheel supports 3.11. A stub is
+        // never imported, only read by type checkers, which all bundle typing_extensions.
+        Imports.Add("from typing_extensions import Buffer");
         return "Buffer";
     }
 
