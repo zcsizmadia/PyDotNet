@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PyDotNet published with NativeAOT (#107). CI publishes this and runs it against a real
+       Python: the publish fails on any trim or AOT warning, and the run fails if any
+       conversion that used to need reflection doesn't work. -->
+  <PropertyGroup>
+    <TargetFramework>$(DefaultTargetFramework)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>PyDotNet.Sample.NativeAot</RootNamespace>
+    <AssemblyName>PyDotNet.Sample.NativeAot</AssemblyName>
+    <Description>PyDotNet in a NativeAOT app.</Description>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+
+    <PublishAot>true</PublishAot>
+    <!-- One warning per site rather than one per assembly, so that a failure says where. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/PyDotNet/PyDotNet.csproj" />
+
+    <!-- A package consumer gets the generators from the PyDotNet package; a project
+         reference has to ask for them. -->
+    <ProjectReference Include="../../src/PyDotNet.Generators/PyDotNet.Generators.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="Analyzer" />
+  </ItemGroup>
+
+</Project>

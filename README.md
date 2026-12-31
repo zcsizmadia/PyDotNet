@@ -105,6 +105,7 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 | **Diagnostics report** | `PyRuntime.WriteDiagnosticsReport()` prints which interpreter was actually resolved, `sys.path` in search order, and whether a virtual environment is really active |
 | **Hosting integration** | `services.AddPyDotNet()` handles startup, graceful drain, configuration binding, and an injectable `PyInterpreter` |
 | **Multi-targeting** | Targets .NET 10 and .NET 11 from a single NuGet package |
+| **NativeAOT** | AOT-compatible and trimmable: a source generator writes the list, array, tuple and callback conversions ahead of time — see [NativeAOT and trimming](docs/native-aot.md) |
 
 ---
 
@@ -1732,22 +1733,6 @@ The core async bridge includes persistent production hosting, backpressure, Pyth
 cancellation, an `asyncio.Queue` bridge, and structured concurrency. Next steps:
 
 - **`async for` with timeouts** — per-item timeout on `IAsyncEnumerable<T>`
-
-### NativeAOT embedding
-
-Make PyDotNet usable in NativeAOT-published apps:
-
-- Replace `System.Reflection` / `DynamicMethod` paths in the marshaling layer with source-generated equivalents
-- Trim analysis annotations so the linker can safely remove unused converter paths
-- Verified publish profiles for `win-x64`, `linux-x64`, `linux-arm64`
-
-That surface grew in v1.2.0 rather than shrinking: the callback trampoline uses
-`Delegate.DynamicInvoke`, and typed-collection marshaling uses
-`Activator.CreateInstance(typeof(List<>).MakeGenericType(…))`. Collapsing the invoke path into one
-replaceable seam ([#93](https://github.com/zcsizmadia/PyDotNet/issues/93)) is the first step, and
-pays for itself in call throughput whether or not AOT follows.
-
-> **Note:** CPython itself is not AOT-compatible; this item is about making the *host side* (PyDotNet) AOT-safe so it can load and call `libpython` from a trimmed binary.
 
 ### Typed package plugins
 

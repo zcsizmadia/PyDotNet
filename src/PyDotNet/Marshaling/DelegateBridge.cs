@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -1036,23 +1037,9 @@ internal static unsafe class DelegateBridge
                 return TaskAdapters.FromValueTask;
             }
 
-            var definition = type.GetGenericTypeDefinition();
-            var resultType = type.GetGenericArguments()[0];
-
-            var method = definition == typeof(Task<>)
-                ? typeof(TaskAdapters).GetMethod(
-                    nameof(TaskAdapters.FromTaskOf), BindingFlags.NonPublic | BindingFlags.Static)!
-                : typeof(TaskAdapters).GetMethod(
-                    nameof(TaskAdapters.FromValueTaskOf), BindingFlags.NonPublic | BindingFlags.Static)!;
-
-            // Unwrapping Task<T> means instantiating the adapter over T. Shared
-            // generics cover reference types, but a value-typed T that nothing else
-            // instantiated has no code to call. Generating the adapter per T is the
-            // real fix; tracked in #107.
-#pragma warning disable IL3050
-            return method.MakeGenericMethod(resultType)
-                .CreateDelegate<Func<object?, Task<object?>>>();
-#pragma warning restore IL3050
+            // Generated ahead of time for the delegates PyDotNet's source generator sees,
+            // or instantiated now where dynamic code is available (#107).
+            return PyConversions.GetAwaiter(type);
         });
     }
 
