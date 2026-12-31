@@ -11,6 +11,9 @@
     <!-- pydotnet.load() resolves dependencies next to the assembly: a library's build
          output leaves NuGet packages, such as Apache.Arrow, in the package cache. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- The exported code, generated and hand-written, must stay AOT-clean (#105): the
+         analyzers run here as they do on src/, and any IL2026/IL3050 fails the build. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
