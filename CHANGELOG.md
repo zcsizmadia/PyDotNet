@@ -285,6 +285,11 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **Exports: generated `.pyi` stubs failed type checking on Python 3.11.** A `Span<T>`
+  parameter was typed with `collections.abc.Buffer`, new in 3.12; stubs now import it from
+  `typing_extensions`. CI now runs `mypy --strict` over a generated stub for 3.11 and 3.14,
+  checks that `PyDotNet.Embedding` references nothing but `PyDotNet`, and tests that a
+  NumPy array reaches a `Span<T>` at its own address.
 - **`DLPackTensor.From` leaked the capsule it imported from.** The `dltensor` capsule was
   never released, and wasn't renamed `used_dltensor` as the DLPack protocol requires of a
   consumer. It is now marked used and released, and the producer frees the tensor when the

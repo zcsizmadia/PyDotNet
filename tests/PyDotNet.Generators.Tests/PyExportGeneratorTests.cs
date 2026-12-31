@@ -603,7 +603,7 @@ public sealed class PyExportGeneratorTests
         await Assert.That(result.CompilationErrors).IsEmpty();
 
         var stub = result.Stub!;
-        await Assert.That(stub).Contains("from collections.abc import Buffer");
+        await Assert.That(stub).Contains("from typing_extensions import Buffer");
         await Assert.That(stub).Contains("def __init__(self, seed: Buffer) -> None: ...");
         await Assert.That(stub).Contains("def sum(values: Buffer) -> float: ...");
         await Assert.That(stub).Contains("def scale(self, values: Buffer, factor: float) -> None: ...");

@@ -115,6 +115,24 @@ jobs:
           export PYDOTNET_TEST_LIBRARY="$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll"
           python -I python/tests/test_exports.py -v
 
+      # The .pyi stub the generator emits must satisfy a type checker, for the oldest Python
+      # the wheel supports and the newest (#105). --follow-imports=silent: the pydotnet
+      # package itself isn't annotated, only what the stub says is checked.
+      - name: Type-check the generated stub
+        if: ${{ !endsWith(matrix.python-version, 't') }}
+        shell: bash
+        run: |
+          export PYDOTNET_EMBEDDING_DIR="$PWD/src/PyDotNet.Embedding/bin/Release/net11.0"
+          python -m pip install --disable-pip-version-check --quiet mypy
+          stubs="$RUNNER_TEMP/stubs"
+          PYTHONPATH="$PWD/python" python -m pydotnet stubgen \
+            "$PWD/tests/PyDotNet.Hosting.TestLibrary/bin/Release/net11.0/PyDotNet.Hosting.TestLibrary.dll" -o "$stubs"
+          cd "$stubs"
+          for version in 3.11 3.14; do
+            MYPYPATH="$GITHUB_WORKSPACE/python" python -m mypy --strict --follow-imports=silent \
+              --python-version "$version" --no-incremental hosting_testlib.pyi
+          done
+
       - name: Wheel (Phase 4)
         shell: bash
         env:
