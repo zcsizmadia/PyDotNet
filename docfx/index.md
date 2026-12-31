@@ -14,7 +14,7 @@ awareness and optional zero-copy memory sharing.
 > that starts and owns a CPython interpreter, and calls and data flow both ways across
 > that boundary. The other way round, a Python process can load .NET and call C#
 > classes you export at build time: `pip install pydotnet-host`, then `import pydotnet`
-> (see [Exporting C# classes to Python](guides/exports.md)). To load arbitrary assemblies
+> (see [Exporting C# classes to Python](../docs/exports.md)). To load arbitrary assemblies
 > from Python, use [`pythonnet`](https://github.com/pythonnet/pythonnet).
 
 ```csharp
