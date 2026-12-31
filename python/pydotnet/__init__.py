@@ -2,22 +2,26 @@
 
 Importing the package starts the .NET runtime in-process and attaches PyDotNet to this
 interpreter (reverse hosting, #105; Phase 1 is #173). Standard library only: the runtime
-is reached through ctypes, nethost and hostfxr, with no compiler and no dependencies.
+is reached through ctypes and hostfxr, with no compiler and no dependencies.
 
 C# classes marked [PyExport] are loaded with load(), which returns the Python module the
 assembly exports (Phase 2a, #175). The module is also importable by name afterwards.
 A value whose .NET type is neither exported nor converted arrives as a Handle, which
 Python can hold and pass back but not look inside (Phase 2b, #177).
 
-The managed files (PyDotNet.Embedding.dll, its runtimeconfig.json, nethost) are found in
-the directory named by the PYDOTNET_EMBEDDING_DIR environment variable, or in a _runtime
-folder inside this package, which is where a wheel will put them.
+The managed files (PyDotNet.Embedding.dll and its runtimeconfig.json) are found in the
+directory named by the PYDOTNET_EMBEDDING_DIR environment variable, or in the _runtime
+folder inside this package, where the wheel puts them. The .NET runtime is found where
+the dotnet host itself looks: DOTNET_ROOT, the dotnet command on PATH, the registered
+install location, then the default one.
 """
 
 import atexit
 import ctypes
 import importlib
 import os
+import platform
+import shutil
 import sys
 import threading
 import typing as _typing
@@ -42,28 +46,18 @@ _IS_WINDOWS = sys.platform == "win32"
 
 if _IS_WINDOWS:
     _char_t_p = ctypes.c_wchar_p
-    _NETHOST = "nethost.dll"
+    _HOSTFXR = "hostfxr.dll"
 
     def _to_char_t(text):
         return text
 
-    def _char_t_buffer(size):
-        return ctypes.create_unicode_buffer(size)
-
-    def _from_char_t(value):
-        return value
 else:
     _char_t_p = ctypes.c_char_p
-    _NETHOST = "libnethost.dylib" if sys.platform == "darwin" else "libnethost.so"
+    _HOSTFXR = "libhostfxr.dylib" if sys.platform == "darwin" else "libhostfxr.so"
 
     def _to_char_t(text):
         return os.fsencode(text)
 
-    def _char_t_buffer(size):
-        return ctypes.create_string_buffer(size)
-
-    def _from_char_t(value):
-        return os.fsdecode(value)
 
 # CORECLR_DELEGATE_CALLTYPE is __stdcall on Windows; only 32-bit x86 tells the difference.
 _DELEGATE_FUNCTYPE = ctypes.WINFUNCTYPE if _IS_WINDOWS else ctypes.CFUNCTYPE
@@ -82,14 +76,6 @@ _SIGNATURES = {
 }
 
 
-class _GetHostfxrParameters(ctypes.Structure):
-    _fields_ = [
-        ("size", ctypes.c_size_t),
-        ("assembly_path", _char_t_p),
-        ("dotnet_root", _char_t_p),
-    ]
-
-
 def runtime_directory():
     """The directory the managed files are loaded from."""
     configured = os.environ.get("PYDOTNET_EMBEDDING_DIR")
@@ -102,21 +88,102 @@ def _hresult(rc):
     return f"0x{rc & 0xFFFFFFFF:08X}"
 
 
+def _architecture():
+    """The .NET name of this process's architecture: x64, x86, arm64 or arm."""
+    machine = platform.machine().lower()
+    if machine in ("arm64", "aarch64", "armv8l"):
+        return "arm64" if ctypes.sizeof(ctypes.c_void_p) == 8 else "arm"
+    if machine.startswith("arm"):
+        return "arm"
+    return "x64" if ctypes.sizeof(ctypes.c_void_p) == 8 else "x86"
+
+
+def _dotnet_roots():
+    """Where .NET may be installed, in the order the dotnet host itself looks."""
+    arch = _architecture()
+    for name in (f"DOTNET_ROOT_{arch.upper()}", "DOTNET_ROOT"):
+        if os.environ.get(name):
+            yield os.environ[name]
+
+    dotnet = shutil.which("dotnet")
+    if dotnet:
+        yield os.path.dirname(os.path.realpath(dotnet))
+
+    if _IS_WINDOWS:
+        try:
+            import winreg
+            key = rf"SOFTWARE\dotnet\Setup\InstalledVersions\{arch}"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as handle:
+                yield winreg.QueryValueEx(handle, "InstallLocation")[0]
+        except OSError:
+            pass
+        program_files = os.environ.get("ProgramFiles(x86)" if arch == "x86" else "ProgramFiles", r"C:\Program Files")
+        yield os.path.join(program_files, "dotnet")
+        return
+
+    for name in (f"install_location_{arch}", "install_location"):
+        try:
+            with open(os.path.join("/etc/dotnet", name), encoding="utf-8") as handle:
+                location = handle.readline().strip()
+            if location:
+                yield location
+        except OSError:
+            pass
+
+    if sys.platform == "darwin":
+        native = "arm64" if platform.machine().lower() == "arm64" else "x64"
+        yield "/usr/local/share/dotnet" if arch == native else f"/usr/local/share/dotnet/{arch}"
+    else:
+        yield "/usr/share/dotnet"
+        yield "/usr/lib/dotnet"
+        yield "/usr/local/share/dotnet"
+
+
+def _version_key(name):
+    """Orders host/fxr folder names as versions: 11.0.0 above 11.0.0-rc.2 above 10.0.5."""
+    release, _, prerelease = name.partition("-")
+    numbers = []
+    for part in release.split("."):
+        if not part.isdigit():
+            return None
+        numbers.append(int(part))
+    return (numbers, not prerelease, prerelease)
+
+
+def _locate_hostfxr():
+    """The newest hostfxr in the first .NET installation that has one."""
+    searched = []
+    for root in _dotnet_roots():
+        fxr = os.path.join(root, "host", "fxr")
+        searched.append(root)
+        try:
+            names = os.listdir(fxr)
+        except OSError:
+            continue
+        versions = sorted(
+            (key, name) for name in names if (key := _version_key(name)) is not None)
+        for _, name in reversed(versions):
+            path = os.path.join(fxr, name, _HOSTFXR)
+            if os.path.isfile(path):
+                return path
+    raise ImportError(
+        "pydotnet: no .NET runtime found. Install .NET 10 or later from https://dot.net, or set "
+        "DOTNET_ROOT to where it is installed. Searched: " + ", ".join(searched))
+
+
 class _Runtime:
     """The loaded runtime and the entry points resolved from it."""
 
     def __init__(self, directory):
         assembly = os.path.join(directory, _ASSEMBLY + ".dll")
         config = os.path.join(directory, _ASSEMBLY + ".runtimeconfig.json")
-        nethost_path = os.path.join(directory, _NETHOST)
-
-        for path in (assembly, config, nethost_path):
+        for path in (assembly, config):
             if not os.path.isfile(path):
                 raise ImportError(
-                    f"pydotnet: {path} not found. Build src/PyDotNet.Embedding and set "
-                    "PYDOTNET_EMBEDDING_DIR to its output directory.")
+                    f"pydotnet: {path} not found. Reinstall pydotnet, or build "
+                    "src/PyDotNet.Embedding and set PYDOTNET_EMBEDDING_DIR to its output directory.")
 
-        hostfxr = ctypes.CDLL(self._locate_hostfxr(nethost_path, assembly))
+        hostfxr = ctypes.CDLL(_locate_hostfxr())
 
         initialize = hostfxr.hostfxr_initialize_for_runtime_config
         initialize.restype = ctypes.c_int32
@@ -159,25 +226,6 @@ class _Runtime:
             # CFUNCTYPE, not PYFUNCTYPE: ctypes releases the GIL around the call, so the C#
             # side acquires it through PyDotNet like any other .NET thread would.
             self._functions[name] = ctypes.CFUNCTYPE(ctypes.c_int32, *argtypes)(address.value)
-
-    @staticmethod
-    def _locate_hostfxr(nethost_path, assembly):
-        nethost = ctypes.CDLL(nethost_path)
-        get_hostfxr_path = nethost.get_hostfxr_path
-        get_hostfxr_path.restype = ctypes.c_int32
-        get_hostfxr_path.argtypes = [
-            ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(_GetHostfxrParameters),
-        ]
-
-        params = _GetHostfxrParameters(
-            ctypes.sizeof(_GetHostfxrParameters), _to_char_t(assembly), None)
-        size = ctypes.c_size_t(1024)
-        buffer = _char_t_buffer(size.value)
-        rc = get_hostfxr_path(buffer, ctypes.byref(size), ctypes.byref(params))
-        if rc != 0:
-            raise ImportError(
-                f"pydotnet: no .NET runtime found ({_hresult(rc)}). Install .NET, or set DOTNET_ROOT.")
-        return _from_char_t(buffer.value)
 
     def call(self, name, *args):
         """Calls an entry point that writes a message or result into a trailing buffer.

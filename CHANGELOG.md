@@ -18,6 +18,13 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Reverse hosting: the `pydotnet` wheel.** `python/build_wheel.py` builds a `py3-none-any`
+  wheel carrying the loader and PyDotNet's managed files, built for .NET 10 and set to roll
+  forward to the newest .NET installed. The loader now finds `hostfxr` itself, where the
+  `dotnet` host looks (`DOTNET_ROOT`, `dotnet` on `PATH`, the registered install location,
+  the default folder), so no native file ships. CI installs the wheel into a venv and runs the
+  hosted and export tests against it on every OS.
+  ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105))
 - **Exports: DLPack tensors.** Exported methods take `DLPackTensor` parameters from any
   DLPack producer (NumPy, PyTorch, JAX) and return `DLPackArray` results that
   `numpy.from_dlpack` or `torch.from_dlpack` reads, without copying in either direction.

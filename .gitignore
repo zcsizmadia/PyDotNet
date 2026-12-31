@@ -498,3 +498,7 @@ docfx/api/
 
 # Test results, including the coverage reports CI collects.
 TestResults/
+
+# The pydotnet wheel (python/build_wheel.py) and a hand-copied runtime folder.
+/dist/
+python/pydotnet/_runtime/
