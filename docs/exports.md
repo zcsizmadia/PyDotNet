@@ -145,6 +145,8 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 | PYX010 | More parameters than a delegate can carry |
 | PYX011 | (Information) A member of a class you do not own, left out |
 | PYX012 | (Information) Which of a class you do not own's overloads was exported |
+| PYX014 | (Information) Which classes an `IncludeDerived` or namespace pattern exported |
+| PYX015 | (Information) A class a pattern left out, and why |
 
 Resolve each one with `[PyIgnore]` to leave the member out, or `[PyName("...")]` to give
 it another Python name.
@@ -205,6 +207,36 @@ Shape()                            # TypeError: an abstract class has no constru
   nearest exported base, and its overrides still run.
 - **Abstract classes** can be exported, without a constructor.
 - **The stub** declares the same hierarchy, such as `class Circle(Shape):`.
+
+### Exporting a hierarchy or a namespace at once
+
+Rather than marking each class, name the root of a hierarchy, or a namespace:
+
+```csharp
+[PyExport(IncludeDerived = true)]                          // this class and all derived from it
+public abstract class Expression { /* ... */ }
+
+[assembly: PyExport(typeof(Contoso.Node), IncludeDerived = true)]   // a root in another assembly
+[assembly: PyExport("Contoso.Geometry.*")]                         // every class in a namespace
+```
+
+- **`IncludeDerived`** finds derived classes in this assembly and in every referenced
+  assembly that references the root's. A root in the framework, such as `Exception`,
+  searches every reference, so prefer a root of your own.
+- **A namespace pattern** takes the public classes declared in that namespace. Nested
+  namespaces are not included: name each one.
+- **Rules by origin.** A class declared in this assembly follows the rules for `[PyExport]`
+  classes: `[PyName]` and `[PyIgnore]` apply, and an unsupported member is an error. A class
+  from another assembly follows those for classes you do not own (below).
+- **What is left out.** Classes that can't be exported are skipped, each reported as
+  information (PYX015): generic classes, nested classes of this assembly, and classes this
+  assembly can't access, such as another assembly's `internal` classes. An instance of a
+  skipped class still reaches Python, as its nearest exported base.
+- **Size.** How many classes each pattern exported, and which, is reported as information
+  (PYX014), so a pattern that pulls in more than intended shows up in the build output.
+- **Precedence.** A class also marked `[PyExport]`, or exported with `typeof`, keeps that
+  export, and the pattern skips it. To rename a class a pattern exports, export it with
+  `typeof` and `Name`.
 
 ## Classes you do not own
 

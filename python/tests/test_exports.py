@@ -46,7 +46,9 @@ class LoadTests(unittest.TestCase):
     def test_load_returns_the_named_module(self):
         self.assertEqual(self.module.__name__, "hosting_testlib")
         self.assertEqual(
-            self.module.__all__, ["Calculator", "Circle", "Shape", "Shapes", "Square", "StringBuilder"])
+            self.module.__all__,
+            ["Calculator", "Circle", "Distance", "Expression", "Number", "Point", "Product",
+             "Shape", "Shapes", "Square", "StringBuilder", "Sum"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -419,6 +421,52 @@ class HierarchyTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             class Mine(self.lib.Shape):  # noqa: F841
                 pass
+
+
+class PatternTests(unittest.TestCase):
+    """Classes exported by IncludeDerived and namespace patterns (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_include_derived_exports_the_whole_hierarchy(self):
+        lib = self.lib
+        for name in ("Number", "Sum", "Product"):
+            self.assertTrue(issubclass(getattr(lib, name), lib.Expression), name)
+
+    def test_a_python_visitor_walks_a_recursive_structure_without_casts(self):
+        lib = self.lib
+        tree = lib.Expression.parse("1+2*3+4")
+
+        def visit(node, depth=0):
+            yield type(node).__name__, depth
+            for child in node.children():
+                yield from visit(child, depth + 1)
+
+        kinds = [kind for kind, _ in visit(tree)]
+        self.assertEqual(kinds[0], "Sum")
+        self.assertIn("Product", kinds)
+        self.assertEqual(sum(1 for kind in kinds if kind == "Number"), 4)
+        self.assertEqual(tree.evaluate(), 11.0)
+
+        numbers = [node.value for node in self._walk(tree) if isinstance(node, lib.Number)]
+        self.assertEqual(sorted(numbers), [1.0, 2.0, 3.0, 4.0])
+
+    @staticmethod
+    def _walk(node):
+        yield node
+        for child in node.children():
+            yield from PatternTests._walk(child)
+
+    def test_python_builds_a_tree_from_the_derived_classes(self):
+        lib = self.lib
+        tree = lib.Product(lib.Number(2.0), lib.Sum(lib.Number(3.0), lib.Number(4.0)))
+        self.assertEqual(tree.evaluate(), 14.0)
+
+    def test_a_namespace_pattern_exports_its_classes(self):
+        lib = self.lib
+        self.assertEqual(lib.Distance.manhattan(lib.Point(0.0, 0.0), lib.Point(3.0, 4.0)), 7.0)
 
 
 class StubTests(unittest.TestCase):

@@ -17,6 +17,12 @@ previously published version, and the build fails on an unintended breaking API 
   are projected too, when those bases are in the same assembly. Abstract classes can be
   exported (no constructor), and the `.pyi` stub declares the hierarchy.
   ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: whole hierarchies and namespaces.** `[PyExport(IncludeDerived = true)]`, or
+  `IncludeDerived` on `[assembly: PyExport(typeof(T))]`, exports a class and every class
+  derived from it, in this assembly and in referenced ones. `[assembly: PyExport("Ns.*")]`
+  exports the public classes in a namespace. Classes that can't be exported are skipped and
+  reported as information (PYX015), and each pattern reports what it exported (PYX014).
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
 
 ## [2.0.0] — 2026-12-31
 

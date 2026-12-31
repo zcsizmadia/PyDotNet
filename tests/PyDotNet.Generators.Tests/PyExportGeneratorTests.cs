@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 
 namespace PyDotNet.Generators.Tests;
@@ -288,6 +289,134 @@ public sealed class PyExportGeneratorTests
         await Assert.That(circle).Contains("def kind(self) -> str:");
         await Assert.That(circle).Contains("def area(self) -> float:");
         await Assert.That(circle.Split(["def area("], StringSplitOptions.None).Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task IncludeDerived_ExportsTheHierarchy_AndReportsWhatItLeftOut()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport(IncludeDerived = true)]
+            public abstract class Node
+            {
+                public abstract int Count();
+            }
+
+            public sealed class Leaf : Node
+            {
+                public override int Count() => 1;
+            }
+
+            public sealed class Pair(Node left, Node right) : Node
+            {
+                public Node Left => left;
+                public override int Count() => left.Count() + right.Count();
+            }
+
+            internal sealed class Internal : Node
+            {
+                public override int Count() => 0;
+            }
+
+            public sealed class Box<T> : Node
+            {
+                public override int Count() => 1;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Leaf(Node):");
+        await Assert.That(stub).Contains("class Pair(Node):");
+        await Assert.That(stub).Contains("class Internal(Node):");   // this assembly's own
+        await Assert.That(stub).Contains("def left(self) -> Node:");
+        await Assert.That(stub).DoesNotContain("class Box");
+
+        var included = result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture);
+        await Assert.That(included).IsEqualTo("IncludeDerived on Node exports 3 class(es): Sample.Internal, Sample.Leaf, Sample.Pair");
+        var skipped = result.GeneratorDiagnostics.Single(d => d.Id == "PYX015").GetMessage(CultureInfo.InvariantCulture);
+        await Assert.That(skipped).StartsWith("'Sample.Box<T>' is not exported by IncludeDerived on Node: it is generic");
+    }
+
+    [Test]
+    public async Task IncludeDerived_OnTheAssemblyForm_ExportsTheRootAndItsHierarchy()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [assembly: PyExport(typeof(Sample.Animal), IncludeDerived = true)]
+
+            namespace Sample;
+
+            public class Animal
+            {
+                public virtual string Sound() => "...";
+            }
+
+            public class Dog : Animal
+            {
+                public override string Sound() => "woof";
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Stub!).Contains("class Animal:");
+        await Assert.That(result.Stub!).Contains("class Dog(Animal):");
+    }
+
+    [Test]
+    public async Task NamespacePattern_ExportsTheNamespacesClasses_NotNestedNamespaces()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [assembly: PyExport("Geometry.*")]
+
+            namespace Geometry
+            {
+                public sealed class Point(double x, double y)
+                {
+                    public double X => x;
+                    public double Y => y;
+                }
+
+                public static class Distance
+                {
+                    public static double Between(Point a, Point b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+                }
+
+                public interface IShape { }
+
+                public struct Size { }
+            }
+
+            namespace Geometry.Solids
+            {
+                public sealed class Cube { }
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Point:");
+        await Assert.That(stub).Contains("def between(a: Point, b: Point) -> float:");
+        await Assert.That(stub).DoesNotContain("class Cube");
+        await Assert.That(stub).DoesNotContain("IShape");
+        await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 2 class(es): Geometry.Distance, Geometry.Point");
+    }
+
+    [Test]
+    [Arguments("Geometry")]
+    [Arguments("Geometry.**")]
+    [Arguments("*")]
+    public async Task NamespacePattern_Malformed_IsReported(string pattern)
+    {
+        var result = GeneratorHarness.Run(Usings + $$"""
+            [assembly: PyExport("{{pattern}}")]
+            namespace Geometry { public sealed class Point { } }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX001"]);
     }
 
     [Test]
@@ -659,8 +788,8 @@ public sealed class PyExportGeneratorTests
     [Arguments("[assembly: PyExport(typeof(Uri))][assembly: PyExport(typeof(Uri))]", "it is exported more than once")]
     [Arguments("[assembly: PyExport(typeof(Sample.Owned))]", "it is marked [PyExport] where it is declared")]
     [Arguments("[assembly: PyExport]", "name the class to export")]
-    [Arguments("[PyExport(typeof(Uri))] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
-    [Arguments("[PyExport(Name = \"X\")] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
+    [Arguments("[PyExport(typeof(Uri))] public class OnAClass { }", "on a class, [PyExport] takes only IncludeDerived")]
+    [Arguments("[PyExport(Name = \"X\")] public class OnAClass { }", "on a class, [PyExport] takes only IncludeDerived")]
     public async Task ForeignTypes_ThatCannotBeExported_AreErrors(string declaration, string reason)
     {
         var result = GeneratorHarness.Run(Usings + declaration + """

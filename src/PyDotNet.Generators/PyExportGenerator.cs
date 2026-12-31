@@ -75,7 +75,20 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             CheckClassAttribute(symbol, diagnostics);
         }
 
-        var foreign = ForeignExports(assemblyExports, module, diagnostics);
+        var patterns = new List<Pattern>();
+        foreach (var symbol in owned)
+        {
+            var includeDerived = symbol.GetAttributes().Any(a =>
+                a.AttributeClass?.ToDisplayString() == ExportAttribute &&
+                a.NamedArguments.Any(n => n.Key == "IncludeDerived" && n.Value.Value is true));
+            if (includeDerived)
+            {
+                patterns.Add(new Pattern(
+                    symbol.Locations.FirstOrDefault() ?? Location.None, $"IncludeDerived on {symbol.Name}", symbol, null));
+            }
+        }
+
+        var foreign = ForeignExports(assemblyExports, module, diagnostics, patterns);
         foreach (var (type, export) in foreign)
         {
             mapping.ForeignExports[type] = export.Name ?? Naming.ForeignName(type);
@@ -90,6 +103,43 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         foreach (var (type, export) in foreign)
         {
             candidates.Add((type, export));
+        }
+
+        // The classes IncludeDerived and namespace patterns name. One declared here is the
+        // author's, so it follows the rules for [PyExport] classes; one from another assembly
+        // follows those for a class exported with typeof.
+        var named = new HashSet<INamedTypeSymbol>(candidates.Select(c => c.Type), SymbolEqualityComparer.Default);
+        foreach (var pattern in patterns)
+        {
+            var included = new List<string>();
+            foreach (var type in Expand(compilation, pattern))
+            {
+                if (named.Contains(type) || Naming.HasAttribute(type, ExportAttribute))
+                {
+                    continue;
+                }
+
+                var reason = Excluded(compilation, type, module);
+                if (reason is not null)
+                {
+                    diagnostics.Add(Diagnostic.Create(
+                        Diagnostics.ClassSkipped, pattern.Location, type.ToDisplayString(), pattern.Description, reason));
+                    continue;
+                }
+
+                named.Add(type);
+                included.Add(type.ToDisplayString());
+                var isOwned = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
+                mapping.ForeignExports[type] = isOwned ? Naming.ExplicitName(type) ?? type.Name : Naming.ForeignName(type);
+                candidates.Add((type, isOwned ? null : new ForeignExport(pattern.Location, null, ImmutableArray<string>.Empty)));
+            }
+
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.ClassesIncluded,
+                pattern.Location,
+                pattern.Description,
+                included.Count,
+                included.Count == 0 ? "none" : string.Join(", ", included.Take(20)) + (included.Count > 20 ? ", ..." : "")));
         }
 
         // Bases first, so each Python class is built after the class it derives from, and
@@ -149,6 +199,138 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         }
     }
 
+    /// <summary>A class hierarchy (<see cref="Root"/>) or namespace exported as a whole.</summary>
+    private sealed class Pattern(Location location, string description, INamedTypeSymbol? root, string? @namespace)
+    {
+        internal Location Location { get; } = location;
+
+        internal string Description { get; } = description;
+
+        internal INamedTypeSymbol? Root { get; } = root;
+
+        internal string? Namespace { get; } = @namespace;
+    }
+
+    /// <summary>
+    /// The classes a pattern names, in a stable order. For a hierarchy, only this assembly
+    /// and the assemblies that reference the root's can derive from it, so the rest, such
+    /// as the framework, are not searched.
+    /// </summary>
+    private static IEnumerable<INamedTypeSymbol> Expand(Compilation compilation, Pattern pattern)
+    {
+        IEnumerable<INamedTypeSymbol> types;
+        if (pattern.Root is { } root)
+        {
+            var rootAssembly = root.ContainingAssembly;
+            var assemblies = compilation.SourceModule.ReferencedAssemblySymbols
+                .Where(a => SymbolEqualityComparer.Default.Equals(a, rootAssembly) ||
+                            a.Modules.Any(m => m.ReferencedAssemblySymbols.Contains(rootAssembly, SymbolEqualityComparer.Default)))
+                .Prepend(compilation.Assembly);
+            types = assemblies
+                .SelectMany(a => AllTypes(a.GlobalNamespace))
+                .Where(t => t.TypeKind == TypeKind.Class && DerivesFrom(t, root));
+        }
+        else
+        {
+            var ns = compilation.GlobalNamespace;
+            foreach (var part in pattern.Namespace!.Split('.'))
+            {
+                ns = ns?.GetNamespaceMembers().FirstOrDefault(n => n.Name == part);
+            }
+
+            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind == TypeKind.Class);
+        }
+
+        return types
+            .Where(t => t.CanBeReferencedByName)
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal);
+    }
+
+    private static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceSymbol ns)
+    {
+        foreach (var type in ns.GetTypeMembers())
+        {
+            yield return type;
+            foreach (var nested in Nested(type))
+            {
+                yield return nested;
+            }
+        }
+
+        foreach (var child in ns.GetNamespaceMembers())
+        {
+            foreach (var type in AllTypes(child))
+            {
+                yield return type;
+            }
+        }
+    }
+
+    private static IEnumerable<INamedTypeSymbol> Nested(INamedTypeSymbol type)
+    {
+        foreach (var nested in type.GetTypeMembers())
+        {
+            yield return nested;
+            foreach (var deeper in Nested(nested))
+            {
+                yield return deeper;
+            }
+        }
+    }
+
+    private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol root)
+    {
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, root))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Why a class a pattern names cannot be exported, or <see langword="null"/>.</summary>
+    private static string? Excluded(Compilation compilation, INamedTypeSymbol type, string module)
+    {
+        if (!compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))
+        {
+            return "it is not accessible from this assembly; instances arrive as its nearest exported base";
+        }
+
+        if (type.IsGenericType)
+        {
+            return "it is generic; export a construction with typeof";
+        }
+
+        var isOwned = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
+        if (isOwned && type.ContainingType is not null)
+        {
+            return "it is nested";
+        }
+
+        if (!isOwned)
+        {
+            for (var current = type; current is not null; current = current.ContainingType)
+            {
+                if (current.DeclaredAccessibility != Accessibility.Public)
+                {
+                    return "it is not public";
+                }
+            }
+        }
+
+        var probe = new TypeMapping(module);
+        if (probe.Return(type) is not null || probe.Parameter(type) is not null)
+        {
+            return "PyDotNet already converts it to a Python value";
+        }
+
+        return null;
+    }
+
     private static int Depth(INamedTypeSymbol type)
     {
         var depth = 0;
@@ -178,14 +360,15 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// On a class, the attribute takes no arguments: the class's own attributes name and
+    /// On a class, the attribute takes only IncludeDerived: the class's own attributes name and
     /// exclude its members.
     /// </summary>
     private static void CheckClassAttribute(INamedTypeSymbol symbol, List<Diagnostic> diagnostics)
     {
         var withArguments = symbol.GetAttributes().Where(attribute =>
             attribute.AttributeClass?.ToDisplayString() == ExportAttribute &&
-            (attribute.ConstructorArguments.Length > 0 || attribute.NamedArguments.Length > 0));
+            (attribute.ConstructorArguments.Length > 0 ||
+             attribute.NamedArguments.Any(a => a.Key != "IncludeDerived")));
 
         foreach (var attribute in withArguments)
         {
@@ -193,7 +376,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 Diagnostics.UnsupportedType,
                 attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault(),
                 symbol.ToDisplayString(),
-                "on a class, [PyExport] takes no arguments; use [PyName] and [PyIgnore], and " +
+                "on a class, [PyExport] takes only IncludeDerived; use [PyName] and [PyIgnore], and " +
                 "[assembly: PyExport(typeof(T))] for a class this assembly does not declare"));
         }
     }
@@ -203,7 +386,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     /// any that cannot be exported reported at its attribute.
     /// </summary>
     private static List<(INamedTypeSymbol Type, ForeignExport Export)> ForeignExports(
-        List<AttributeData> attributes, string module, List<Diagnostic> diagnostics)
+        List<AttributeData> attributes, string module, List<Diagnostic> diagnostics, List<Pattern> patterns)
     {
         var result = new List<(INamedTypeSymbol, ForeignExport)>();
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -218,6 +401,23 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             if (attribute.ConstructorArguments.Length != 1)
             {
                 Reject("[assembly: PyExport]", "name the class to export, as in [assembly: PyExport(typeof(StringBuilder))]");
+                continue;
+            }
+
+            if (attribute.ConstructorArguments[0].Value is string namespacePattern)
+            {
+                if (!namespacePattern.EndsWith(".*", StringComparison.Ordinal) ||
+                    namespacePattern.Length < 3 ||
+                    namespacePattern.Substring(0, namespacePattern.Length - 2).Split('.').Any(part => !SyntaxFacts.IsValidIdentifier(part)))
+                {
+                    Reject($"\"{namespacePattern}\"", "name a namespace followed by .*, as in [assembly: PyExport(\"Contoso.Geometry.*\")]");
+                }
+                else
+                {
+                    patterns.Add(new Pattern(location, $"[assembly: PyExport(\"{namespacePattern}\")]", null,
+                        namespacePattern.Substring(0, namespacePattern.Length - 2)));
+                }
+
                 continue;
             }
 
@@ -270,6 +470,10 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                             .Where(v => v is not null)
                             .Select(v => v!)
                             .ToImmutableArray();
+                        break;
+
+                    case "IncludeDerived" when argument.Value.Value is true:
+                        patterns.Add(new Pattern(location, $"IncludeDerived on {named.Name}", named, null));
                         break;
                 }
             }

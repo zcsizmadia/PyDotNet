@@ -18,4 +18,6 @@ PYX010 | PyDotNet.Exports | Error | Too many parameters
 PYX011 | PyDotNet.Exports | Info | Member of an exported type left out
 PYX012 | PyDotNet.Exports | Info | Overload chosen
 PYX013 | PyDotNet.Exports | Warning | Arrow data without PyDotNet.Arrow
+PYX014 | PyDotNet.Exports | Info | Classes exported by a pattern
+PYX015 | PyDotNet.Exports | Info | Class left out of a pattern
 PYR001 | PyDotNet.DataFrames | Error | Type cannot have a generated DataFrame materializer

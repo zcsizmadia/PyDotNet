@@ -45,8 +45,30 @@ public sealed class PyExportAttribute : Attribute
     /// <param name="type">The class to export.</param>
     public PyExportAttribute(Type type) => Type = type;
 
+    /// <summary>
+    /// Exports every public class in a namespace, of this assembly and of referenced ones.
+    /// Used on the assembly: <c>[assembly: PyExport("Contoso.Geometry.*")]</c>. Classes in
+    /// nested namespaces are not included; name each namespace.
+    /// </summary>
+    /// <param name="namespacePattern">The namespace, followed by <c>.*</c>.</param>
+    public PyExportAttribute(string namespacePattern) => Namespace = namespacePattern;
+
     /// <summary>The class exported from the assembly, or <see langword="null"/> on a class.</summary>
     public Type? Type { get; }
+
+    /// <summary>
+    /// The namespace pattern exported from the assembly, such as <c>Contoso.Geometry.*</c>,
+    /// or <see langword="null"/>.
+    /// </summary>
+    public string? Namespace { get; }
+
+    /// <summary>
+    /// Also exports every class derived from this one, in this assembly and in referenced
+    /// assemblies, so a whole hierarchy is named by its root. Classes Python cannot reach,
+    /// such as another assembly's internal classes, are left out and arrive as their
+    /// nearest exported base.
+    /// </summary>
+    public bool IncludeDerived { get; set; }
 
     /// <summary>
     /// The Python class name. Defaults to the class's name, and for a closed generic to one
