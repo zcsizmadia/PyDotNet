@@ -47,6 +47,21 @@ def version():
     return match.group(1).strip()
 
 
+def pep440(ver):
+    """The PEP 440 spelling of a NuGet version: 2.0.0-rc.1 becomes 2.0.0rc1.
+
+    A wheel's file name and metadata need PEP 440; NuGet's prerelease suffixes aren't.
+    """
+    release, _, prerelease = ver.partition("-")
+    if not prerelease:
+        return release
+    match = re.fullmatch(r"(alpha|beta|rc|preview)\.?(\d*)", prerelease, re.IGNORECASE)
+    if not match:
+        raise SystemExit(f"build_wheel: no PEP 440 form for prerelease '{prerelease}'")
+    label = {"alpha": "a", "beta": "b", "rc": "rc", "preview": ".dev"}[match.group(1).lower()]
+    return f"{release}{label}{match.group(2) or 0}"
+
+
 def publish(configuration, output):
     """Publishes PyDotNet.Embedding into output."""
     subprocess.run(
@@ -147,12 +162,19 @@ def main(argv=None):
     parser.add_argument("--out", default=os.path.join(ROOT, "dist"), help="where to write the wheel")
     parser.add_argument("--configuration", default="Release")
     parser.add_argument("--version", help="override the version from Directory.Build.props")
+    parser.add_argument(
+        "--print-version", action="store_true",
+        help="print the wheel version (PEP 440) for --version or Directory.Build.props, and exit")
     args = parser.parse_args(argv)
+
+    ver = pep440(args.version or version())
+    if args.print_version:
+        print(ver)
+        return 0
 
     if shutil.which("dotnet") is None:
         raise SystemExit("build_wheel: the .NET SDK (dotnet) is not on PATH")
 
-    ver = args.version or version()
     with tempfile.TemporaryDirectory(prefix="pydotnet-wheel-") as runtime:
         publish(args.configuration, runtime)
         path = write_wheel(os.path.abspath(args.out), ver, runtime)

@@ -85,6 +85,29 @@ jobs:
           check_artifacts: true    # Ensures the workflow actually has the named artifact
           search_artifacts: true   # Finds the run that actually contains this artifact
 
+      # Same pinning as the packages: the wheel built from the tagged commit.
+      - name: Download the pydotnet wheel from build workflow
+        uses: dawidd6/action-download-artifact@v28
+        with:
+          workflow: build.yml
+          workflow_conclusion: success
+          commit: ${{ env.TAG_SHA }}
+          name: python-wheel
+          path: ./wheel
+          check_artifacts: true
+          search_artifacts: true
+
+      - name: Check wheel version
+        shell: bash
+        run: |
+          WHEEL_VERSION="$(python3 -I python/build_wheel.py --version "${TAG_NAME#v}" --print-version)"
+          WHEEL_FILE="./wheel/pydotnet-$WHEEL_VERSION-py3-none-any.whl"
+          if [[ ! -f "$WHEEL_FILE" ]] || [[ "$(ls ./wheel/*.whl | wc -l)" -ne 1 ]]; then
+            echo "::error::Expected exactly $WHEEL_FILE in the downloaded artifact, found: $(ls ./wheel)"
+            exit 1
+          fi
+          echo "WHEEL_FILE=$WHEEL_FILE" >> "$GITHUB_ENV"
+
       - name: Check nupkg version
         shell: bash
         run: |
@@ -159,7 +182,9 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: 'nupkgs/*.nupkg'
+          subject-path: |
+            nupkgs/*.nupkg
+            wheel/*.whl
 
       - name: Attach Assets to GitHub Release
         env:
@@ -168,6 +193,8 @@ jobs:
           for NUPKG in $TARGET_NUPKGS; do
             gh release upload "$TAG_NAME" "./nupkgs/$NUPKG.$TAG_VERSION.nupkg" --clobber
           done
+          # The wheel goes on the release only; it isn't published to PyPI.
+          gh release upload "$TAG_NAME" "$WHEEL_FILE" --clobber
 
       # Trusted publishing: nuget.org exchanges this job's GitHub OIDC token for an API key
       # that lasts an hour, so no long-lived key is stored in the repository to leak or
