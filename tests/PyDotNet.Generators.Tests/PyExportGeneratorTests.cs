@@ -401,8 +401,9 @@ public sealed class PyExportGeneratorTests
         await Assert.That(stub).Contains("def between(a: Point, b: Point) -> float:");
         await Assert.That(stub).DoesNotContain("class Cube");
         await Assert.That(stub).Contains("class IShape:");
+        await Assert.That(stub).Contains("class Size:");
         await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
-            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 3 type(s): Geometry.Distance, Geometry.IShape, Geometry.Point");
+            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 4 type(s): Geometry.Distance, Geometry.IShape, Geometry.Point, Geometry.Size");
     }
 
     [Test]
@@ -518,6 +519,31 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task Structs_AreExported_ReadOnly_WithTheirDeclaredConstructor()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public struct Money(decimal amount, string currency)
+            {
+                public decimal Amount { get; set; } = amount;
+                public string Currency = currency;
+                public readonly Money Add(Money other) => new(Amount + other.Amount, Currency);
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Money:");
+        await Assert.That(stub).Contains("def __init__(self, amount: decimal.Decimal, currency: str) -> None:");
+        await Assert.That(stub).Contains("def add(self, other: Money) -> Money:");
+        await Assert.That(stub).DoesNotContain(".setter");
+    }
+
+    [Test]
     public async Task Hierarchy_BasesFromOtherAssemblies_ContributeNoMembers()
     {
         // Exception is in another assembly: reaching its members means exporting it.
@@ -556,7 +582,7 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
-    [Arguments("[PyExport] public struct S { }")]
+    [Arguments("[PyExport] public ref struct S { }")]
     [Arguments("[PyExport] public class G<T> { }")]
     [Arguments("public class Outer { [PyExport] public class Inner { } }")]
     public async Task UnsupportedTypes_AreReported(string declaration)
@@ -879,8 +905,7 @@ public sealed class PyExportGeneratorTests
     [Arguments("[assembly: PyExport(typeof(List<>))]", "an open generic class cannot be exported")]
     [Arguments("[assembly: PyExport(typeof(string))]", "PyDotNet already converts it")]
     [Arguments("[assembly: PyExport(typeof(List<int>))]", "PyDotNet already converts it")]
-    [Arguments("[assembly: PyExport(typeof(System.Text.Rune))]", "only classes and interfaces can be exported")]
-    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes and interfaces can be exported")]
+    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes, interfaces and structs can be exported")]
     [Arguments("[assembly: PyExport(typeof(Uri))][assembly: PyExport(typeof(Uri))]", "it is exported more than once")]
     [Arguments("[assembly: PyExport(typeof(Sample.Owned))]", "it is marked [PyExport] where it is declared")]
     [Arguments("[assembly: PyExport]", "name the class to export")]

@@ -409,9 +409,13 @@ internal sealed class TypeEmitter(
 
         string? reason = null;
 
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface))
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
         {
-            reason = "only classes and interfaces can be exported";
+            reason = "only classes, interfaces and structs can be exported";
+        }
+        else if (type.IsRefLikeType)
+        {
+            reason = "a ref struct cannot leave the stack";
         }
         else if (type.IsGenericType)
         {
@@ -443,9 +447,13 @@ internal sealed class TypeEmitter(
     {
         string? reason = null;
 
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface))
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
         {
-            reason = "only classes and interfaces can be exported";
+            reason = "only classes, interfaces and structs can be exported";
+        }
+        else if (type.IsRefLikeType)
+        {
+            reason = "a ref struct cannot leave the stack";
         }
         else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
         {
@@ -740,6 +748,9 @@ internal sealed class TypeEmitter(
         // A value PyDotNet cannot convert crosses as an opaque handle, in both directions.
         var lent = mapping.MemoryReturn(valueType, out var memoryKind) is not null && memoryKind == HandleKind.Memory;
         var getType = lent ? "memoryview" : mapping.Return(valueType);
+        // A struct reaches Python as a copy, so a setter would change the copy and nothing
+        // else: its properties and fields are read-only there.
+        settable &= !type.IsValueType;
         var setType = settable ? mapping.Parameter(valueType) : null;
         var getHandle = getType is null;
         var setHandle = settable && setType is null;
@@ -851,6 +862,13 @@ internal sealed class TypeEmitter(
         if (type.IsStatic || type.IsAbstract || constructors.Count == 0)
         {
             return;
+        }
+
+        // Every struct has a parameterless constructor; one that declares others is meant
+        // to be built with those.
+        if (type.IsValueType && constructors.Count > 1)
+        {
+            constructors.RemoveAll(c => c.IsImplicitlyDeclared && c.Parameters.Length == 0);
         }
 
         if (constructors.Count > 1)

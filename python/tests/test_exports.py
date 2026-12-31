@@ -48,8 +48,8 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(
             self.module.__all__,
             ["Bank", "Calculator", "Circle", "Distance", "Expression", "IAccount", "IAudited",
-             "IIdentified", "Number", "Point", "Product", "Shape", "Shapes", "Square",
-             "StringBuilder", "Sum", "Vault"])
+             "IIdentified", "Money", "Number", "Point", "Product", "Shape", "Shapes", "Square",
+             "StringBuilder", "Sum", "Vault", "Wallet"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -516,6 +516,43 @@ class InterfaceTests(unittest.TestCase):
     def test_an_interface_cannot_be_instantiated(self):
         with self.assertRaises(TypeError):
             self.lib.IAccount()
+
+
+class StructTests(unittest.TestCase):
+    """Exported structs cross as read-only copies (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_a_struct_is_constructed_and_read(self):
+        money = self.lib.Money(5.0, "EUR")
+        self.assertEqual(money.amount, 5.0)
+        self.assertEqual(money.currency, "EUR")
+        self.assertEqual(str(money), "5 EUR")
+
+    def test_its_properties_are_read_only(self):
+        money = self.lib.Money(5.0, "EUR")
+        with self.assertRaises(AttributeError):
+            money.amount = 6.0
+
+    def test_equality_is_by_value(self):
+        lib = self.lib
+        self.assertEqual(lib.Money(5.0, "EUR"), lib.Money(5.0, "EUR"))
+        self.assertNotEqual(lib.Money(5.0, "EUR"), lib.Money(6.0, "EUR"))
+        self.assertEqual(len({lib.Money(1.0, "EUR"), lib.Money(1.0, "EUR")}), 1)
+
+    def test_methods_return_new_values(self):
+        lib = self.lib
+        total = lib.Money(5.0, "EUR").add(lib.Money(2.5, "EUR"))
+        self.assertEqual(total, lib.Money(7.5, "EUR"))
+
+    def test_structs_pass_to_and_from_net(self):
+        lib = self.lib
+        largest = lib.Wallet.largest([lib.Money(1.0, "EUR"), lib.Money(3.0, "EUR"), lib.Money(2.0, "EUR")])
+        self.assertEqual(largest.amount, 3.0)
+        self.assertEqual(lib.Wallet.find("EUR"), lib.Money(5.0, "EUR"))
+        self.assertIsNone(lib.Wallet.find("USD"))
 
 
 class StubTests(unittest.TestCase):

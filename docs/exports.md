@@ -133,7 +133,7 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 
 | | |
 |---|---|
-| PYX001 | Structs, generic types, nested classes and interfaces |
+| PYX001 | Ref structs, generic types and nested types |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
 | PYX004 | A parameter type that neither converts nor fits in a handle |
@@ -254,6 +254,33 @@ isinstance(account, IAccount)      # True
 - With **`IncludeDerived`** on an interface, the pattern exports the classes and interfaces
   that implement it.
 
+### Structs
+
+A struct is exported like a class, and crosses as a copy:
+
+```csharp
+[PyExport]
+public readonly record struct Money(double Amount, string Currency)
+{
+    public Money Add(Money other) => new(Amount + other.Amount, Currency);
+}
+```
+
+```python
+total = Money(5.0, "EUR").add(Money(2.5, "EUR"))
+total == Money(7.5, "EUR")         # True: equality is the struct's own
+total.amount = 1.0                 # AttributeError: read-only
+```
+
+- **Read-only in Python.** Python holds its own copy, so a setter would change that copy
+  and nothing else. Properties and fields have no setters, and a method that mutates the
+  struct changes a copy. Return a new value instead, as `Add` does.
+- **Constructors.** A struct that declares a constructor is built with it. One that
+  doesn't is built with no arguments, as `default`.
+- **Equality** and hashing are the struct's own, so equal values compare equal and work
+  as dictionary keys.
+- **Not supported:** `ref struct` types, which can't leave the stack (PYX001).
+
 ### Exporting a hierarchy or a namespace at once
 
 Rather than marking each class, name the root of a hierarchy, or a namespace:
@@ -269,7 +296,8 @@ public abstract class Expression { /* ... */ }
 - **`IncludeDerived`** finds derived classes in this assembly and in every referenced
   assembly that references the root's. A root in the framework, such as `Exception`,
   searches every reference, so prefer a root of your own.
-- **A namespace pattern** takes the public classes and interfaces declared in that namespace. Nested
+- **A namespace pattern** takes the public classes, interfaces and structs declared in
+  that namespace. Nested
   namespaces are not included: name each one.
 - **Rules by origin.** A class declared in this assembly follows the rules for `[PyExport]`
   classes: `[PyName]` and `[PyIgnore]` apply, and an unsupported member is an error. A class
@@ -349,7 +377,7 @@ and `StringBuilder()` is the parameterless constructor.
 - **Abstract classes** have no `__init__`. Their value is in the instances .NET returns:
   a `MemoryStream` returned from a method typed `Stream` arrives as the exported `Stream`.
 - **Build errors (PYX001):**
-  - structs, enums, arrays and open generics;
+  - ref structs, enums, arrays and open generics;
   - classes PyDotNet already converts, such as `string` or `List<T>`, since exporting
     one would replace its conversion everywhere;
   - a class exported twice, or also marked `[PyExport]` where it is declared.

@@ -241,7 +241,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 ns = ns?.GetNamespaceMembers().FirstOrDefault(n => n.Name == part);
             }
 
-            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface);
+            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface or TypeKind.Struct);
         }
 
         return types
@@ -311,6 +311,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         if (type.IsGenericType)
         {
             return "it is generic; export a construction with typeof";
+        }
+
+        if (type.IsRefLikeType)
+        {
+            return "it is a ref struct";
         }
 
         var isOwned = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
@@ -476,7 +481,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
             if (exported is not INamedTypeSymbol named)
             {
-                Reject(exported.ToDisplayString(), "only classes and interfaces can be exported");
+                Reject(exported.ToDisplayString(), "only classes, interfaces and structs can be exported");
                 continue;
             }
 

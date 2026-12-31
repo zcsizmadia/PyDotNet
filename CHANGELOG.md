@@ -30,6 +30,11 @@ previously published version, and the build fails on an unintended breaking API 
   object of a class that isn't exported arrives as a class deriving from its nearest exported
   base and its exported interfaces, so `isinstance` follows .NET.
   ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: structs.** A struct is exported like a class and crosses as a copy, so it's
+  read-only in Python: properties and fields have no setters. Equality and hashing are the
+  struct's own, and a struct that declares a constructor is built with it. `ref struct`
+  types are still PYX001.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
 
 ## [2.0.0] — 2026-12-31
 
