@@ -406,29 +406,7 @@ internal sealed class TypeEmitter(
             return CheckForeignType();
         }
 
-        string? reason = null;
-
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
-        {
-            reason = "only classes, interfaces and structs can be exported";
-        }
-        else if (type.IsRefLikeType)
-        {
-            reason = "a ref struct cannot leave the stack";
-        }
-        else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
-        {
-            reason = "an open generic type needs its type parameters constrained to exported types";
-        }
-        else if (type.ContainingType is not null)
-        {
-            reason = "nested classes cannot be exported";
-        }
-        else if (type.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
-        {
-            reason = "the class must be public or internal";
-        }
-
+        var reason = UnsupportedReason(type);
         if (reason is null)
         {
             return true;
@@ -436,6 +414,34 @@ internal sealed class TypeEmitter(
 
         Report(Diagnostics.UnsupportedType, type, type.ToDisplayString(), reason);
         return false;
+    }
+
+    /// <summary>Why a type this assembly declares cannot be exported, or <see langword="null"/>.</summary>
+    private static string? UnsupportedReason(INamedTypeSymbol declared)
+    {
+        if (declared.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
+        {
+            return "only classes, interfaces and structs can be exported";
+        }
+
+        if (declared.IsRefLikeType)
+        {
+            return "a ref struct cannot leave the stack";
+        }
+
+        if (declared.ContainingType is not null)
+        {
+            return "nested classes cannot be exported";
+        }
+
+        if (declared.IsUnboundGenericType || ContainsTypeParameter(declared))
+        {
+            return "an open generic type needs its type parameters constrained to exported types";
+        }
+
+        return declared.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+            ? null
+            : "the class must be public or internal";
     }
 
     /// <summary>
@@ -479,22 +485,16 @@ internal sealed class TypeEmitter(
         return false;
     }
 
-    private static bool ContainsTypeParameter(INamedTypeSymbol named)
-    {
-        for (var current = named; current is not null; current = current.ContainingType)
-        {
-            foreach (var argument in current.TypeArguments)
-            {
-                if (argument is ITypeParameterSymbol ||
-                    (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether a type argument of <paramref name="named"/>, or of a type containing it, is
+    /// a type parameter. Recursive rather than a loop down to null, which CodeQL read as
+    /// <paramref name="named"/> itself possibly being null afterwards.
+    /// </summary>
+    private static bool ContainsTypeParameter(INamedTypeSymbol named) =>
+        named.TypeArguments.Any(argument =>
+            argument is ITypeParameterSymbol ||
+            (argument is INamedTypeSymbol nested && ContainsTypeParameter(nested))) ||
+        (named.ContainingType is { } outer && ContainsTypeParameter(outer));
 
     // ── Members ────────────────────────────────────────────────────────────
 
