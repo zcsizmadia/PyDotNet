@@ -29,6 +29,7 @@
     <Project Path="samples/PyDotNet.Sample.AdvancedAsync/PyDotNet.Sample.AdvancedAsync.csproj" />
     <Project Path="samples/PyDotNet.Sample.Async/PyDotNet.Sample.Async.csproj" />
     <Project Path="samples/PyDotNet.Sample.Kwargs/PyDotNet.Sample.Kwargs.csproj" />
+    <Project Path="samples/PyDotNet.Sample.NativeAot/PyDotNet.Sample.NativeAot.csproj" />
     <Project Path="samples/PyDotNet.Sample.NumPy/PyDotNet.Sample.NumPy.csproj" />
     <Project Path="samples/PyDotNet.Sample.Torch/PyDotNet.Sample.Torch.csproj" />
     <Project Path="samples/PyDotNet.Sample.Tuples/PyDotNet.Sample.Tuples.csproj" />

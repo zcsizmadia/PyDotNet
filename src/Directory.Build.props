@@ -5,23 +5,32 @@
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
   <PropertyGroup>
-    <!-- A ratchet, not a promise.
-
-         These three switches are analyzer-only. They surface trim and AOT hazards at build
-         time and, with TreatWarningsAsErrors already set at the root, stop new ones being
-         introduced. They emit no IL: the produced assembly is byte-identical with and
-         without them, so enabling them changes nothing about the published packages.
-
-         Deliberately absent is IsAotCompatible, and the IsTrimmable it implies, which
-         stamps [AssemblyMetadata("IsTrimmable", "True")] into the assembly and thereby
-         tells consumers that trimming it is safe. That is not true yet — see the
-         suppressed sites in TypeConverter and DelegateBridge, which need generated code
-         rather than runtime reflection before the claim holds. Setting it today would hand
-         consumers a guarantee we cannot keep, and would change the packages. It is the
-         last step of the work, not the first. -->
+    <!-- The trim, AOT and single-file analyzers, with TreatWarningsAsErrors set at the
+         root, fail the build on any new hazard. -->
     <EnableAotAnalyzer>true</EnableAotAnalyzer>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
   </PropertyGroup>
+
+  <!-- The packages are AOT-compatible (#107), which also stamps them trimmable. What made
+       that true: conversions PyDotNet used to build by reflection come from code generated
+       ahead of time (PyConversions), and the reflection fallback runs only where dynamic
+       code is available. The NativeAOT job in CI publishes and runs a consumer to check it.
+
+       Not the generator, which runs in the compiler, nor PyDotNet.Embedding, which Python
+       loads into the JIT runtime by path and which loads exporting assemblies the same way. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'PyDotNet.Generators' and '$(MSBuildProjectName)' != 'PyDotNet.Embedding'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!-- Each package registers the conversions its own calls into PyDotNet need, as a consumer
+       does: by running the generator over itself. Core references it already, to order the
+       build before packing it. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'PyDotNet.Generators' and '$(MSBuildProjectName)' != 'PyDotNet'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)PyDotNet.Generators/PyDotNet.Generators.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="Analyzer"
+                      PrivateAssets="all" />
+  </ItemGroup>
 
 </Project>

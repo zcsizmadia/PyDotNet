@@ -347,6 +347,44 @@ jobs:
         run: |
           dotnet test --project tests/PyDotNet.Lifecycle.Tests -c Release --no-build
 
+  # NativeAOT (#107). Publishes a consumer with PublishAot, which fails on any trim or AOT
+  # warning, then runs the native binary against a real Python: every conversion that used
+  # to be built by reflection has to work without dynamic code.
+  native-aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+    name: NativeAOT - ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install .NET SDKs
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Publish with NativeAOT
+        shell: bash
+        run: dotnet publish samples/PyDotNet.Sample.NativeAot -c Release -o "$RUNNER_TEMP/aot"
+
+      - name: Run the native binary
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/aot/PyDotNet.Sample.NativeAot"
+          [ -f "$app.exe" ] && app="$app.exe"
+          "$app"
+
   # Windows on ARM64, which the requirements table claims but nothing tested.
   #
   # Informational rather than part of the matrix, for the same reason as Intel macOS:

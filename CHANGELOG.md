@@ -29,6 +29,16 @@ previously published version, and the build fails on an unintended breaking API 
   DLPack producer (NumPy, PyTorch, JAX) and return `DLPackArray` results that
   `numpy.from_dlpack` or `torch.from_dlpack` reads, without copying in either direction.
   ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105))
+- **NativeAOT and trimming.** The packages are marked AOT-compatible (and so trimmable), with no
+  trim or AOT warnings. The conversions PyDotNet used to build by reflection (lists, arrays and
+  tuples over an element type, the `Task<T>` a callback returns, value-type defaults) are now
+  written at build time by a source generator shipped in the PyDotNet package, from the type
+  arguments of calls into PyDotNet and the signatures of delegates passed to it.
+  `[assembly: PyConversion(typeof(T))]` names types it can't see. Under the JIT, conversions
+  it didn't generate are still built on first use; under NativeAOT they throw a
+  `NotSupportedException` naming the type. CI publishes and runs a NativeAOT app on Linux,
+  Windows and macOS. See [NativeAOT and trimming](docs/native-aot.md).
+  ([#107](https://github.com/zcsizmadia/PyDotNet/issues/107))
 - **Torch: `TorchBatcher`.** Collects single-example `InferAsync` requests from concurrent callers
   into batches, up to a size or a delay, runs each batch in one forward pass, and hands each
   caller its row. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))

@@ -15,12 +15,14 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
-  <!-- The [PyExport] source generator travels inside this package, in analyzers/, so that
-       referencing PyDotNet is all it takes to export a class to Python. The project
-       reference only orders the build; nothing references the generator's assembly. -->
+  <!-- The source generators travel inside this package, in analyzers/, so that
+       referencing PyDotNet is all it takes to export a class to Python or to register the
+       conversions NativeAOT needs. The project reference orders the build and runs the
+       generators over PyDotNet itself, whose own calls need conversions too. -->
   <ItemGroup>
     <ProjectReference Include="../PyDotNet.Generators/PyDotNet.Generators.csproj"
                       ReferenceOutputAssembly="false"
+                      OutputItemType="Analyzer"
                       PrivateAssets="all" />
     <None Include="../PyDotNet.Generators/bin/$(Configuration)/netstandard2.0/PyDotNet.Generators.dll"
           Pack="true"

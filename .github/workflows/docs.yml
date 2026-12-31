@@ -58,6 +58,11 @@ jobs:
       - name: Install DocFX
         run: dotnet tool install -g docfx
 
+      # The packages run PyDotNet's source generators over themselves (#107), and docfx
+      # loads each project with its analyzers, so the generator assembly must exist first.
+      - name: Build the source generators
+        run: dotnet build src/PyDotNet.Generators -c Release
+
       # docfx.json pins TargetFramework so metadata is extracted once rather than once per
       # target framework, which would otherwise produce duplicate members for every type.
       - name: Build documentation

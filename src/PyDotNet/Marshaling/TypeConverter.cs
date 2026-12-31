@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -199,23 +201,6 @@ internal static class TypeConverter
             return (T)(object)PythonToString(pyObj);
         }
 
-        // ValueTuple fast path — checked at JIT time when T is resolved statically.
-        if (typeof(T).IsValueType && typeof(T).IsGenericType)
-        {
-            var gtd = typeof(T).GetGenericTypeDefinition();
-            if (gtd == typeof(ValueTuple<>)
-                || gtd == typeof(ValueTuple<,>)
-                || gtd == typeof(ValueTuple<,,>)
-                || gtd == typeof(ValueTuple<,,,>)
-                || gtd == typeof(ValueTuple<,,,,>)
-                || gtd == typeof(ValueTuple<,,,,,>)
-                || gtd == typeof(ValueTuple<,,,,,,>))
-            {
-                var boxed = TupleFromPython(pyObj, typeof(T));
-                return (T)boxed!;
-            }
-        }
-
         // General path — handles remaining types and PyObject subclasses.
         var result = FromPython(pyObj, typeof(T));
         if (result is T typed)
@@ -239,12 +224,7 @@ internal static class TypeConverter
     {
         if (pyObj == IntPtr.Zero)
         {
-            // Annotating targetType would satisfy the analyzer, but the requirement
-            // then propagates out through every public conversion entry point and on
-            // to callers. Tracked in #107; not a claim that trimming is safe here.
-#pragma warning disable IL2067
-            return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
-#pragma warning restore IL2067
+            return targetType.IsValueType ? PyConversions.GetDefault(targetType) : null;
         }
 
         // Detect Python type and try to satisfy the requested .NET type
@@ -364,36 +344,11 @@ internal static class TypeConverter
             return IsNone(pyObj) ? null : FromPython(pyObj, underlying);
         }
 
-        // ValueTuple<T1…T7>
-        if (targetType.IsValueType && targetType.IsGenericType)
+        // Lists, arrays and tuples, converted by code generated ahead of time for the type,
+        // or instantiated now where dynamic code is available (#107).
+        if (PyConversions.TryGetConverter(targetType, out var converter))
         {
-            var gtd = targetType.GetGenericTypeDefinition();
-            if (gtd == typeof(ValueTuple<>)
-                || gtd == typeof(ValueTuple<,>)
-                || gtd == typeof(ValueTuple<,,>)
-                || gtd == typeof(ValueTuple<,,,>)
-                || gtd == typeof(ValueTuple<,,,,>)
-                || gtd == typeof(ValueTuple<,,,,,>)
-                || gtd == typeof(ValueTuple<,,,,,,>))
-            {
-                return TupleFromPython(pyObj, targetType);
-            }
-        }
-
-        // Generic list / array
-        if (targetType.IsArray)
-        {
-            var elementType = targetType.GetElementType()!;
-            return PythonToArray(pyObj, elementType);
-        }
-
-        // A Python sequence into List<T> and the interfaces it satisfies. Arrays alone
-        // were enough while conversions were only requested for declared return types;
-        // a delegate exposed as a callable is handed whatever Python passes, and a list
-        // parameter is the ordinary way to write that.
-        if (TryGetListElementType(targetType, out var listElementType))
-        {
-            return PythonToList(pyObj, listElementType);
+            return converter(pyObj);
         }
 
         throw new PyInteropException(
@@ -702,100 +657,6 @@ internal static class TypeConverter
 
         var result = new byte[(int)len];
         Marshal.Copy(buf, result, 0, (int)len);
-        return result;
-    }
-
-    /// <summary>
-    /// Recognizes <c>List&lt;T&gt;</c> and the read-only or mutable list interfaces it
-    /// implements, all of which a <c>List&lt;T&gt;</c> can satisfy.
-    /// </summary>
-    private static bool TryGetListElementType(Type targetType, out Type elementType)
-    {
-        elementType = typeof(object);
-
-        if (!targetType.IsGenericType)
-        {
-            return false;
-        }
-
-        var definition = targetType.GetGenericTypeDefinition();
-        if (definition != typeof(List<>)
-            && definition != typeof(IList<>)
-            && definition != typeof(ICollection<>)
-            && definition != typeof(IEnumerable<>)
-            && definition != typeof(IReadOnlyList<>)
-            && definition != typeof(IReadOnlyCollection<>))
-        {
-            return false;
-        }
-
-        elementType = targetType.GetGenericArguments()[0];
-        return true;
-    }
-
-    private static object PythonToList(IntPtr pyObj, Type elementType)
-    {
-        // The List<T> instantiation for this element type may not have been
-        // generated ahead of time. Generating the conversions per element type is
-        // the real fix; tracked in #107.
-#pragma warning disable IL3050
-        var list = (System.Collections.IList)Activator.CreateInstance(
-            typeof(List<>).MakeGenericType(elementType))!;
-#pragma warning restore IL3050
-
-        var len = NativeMethods.PySequence_Length(pyObj);
-        if (len < 0)
-        {
-            NativeMethods.PyErr_Clear();
-            return list;
-        }
-
-        for (nint i = 0; i < len; i++)
-        {
-            var item = NativeMethods.PySequence_GetItem(pyObj, i); // new ref
-            try
-            {
-                _ = list.Add(FromPython(item, elementType));
-            }
-            finally
-            {
-                NativeMethods.Py_DecRef(item);
-            }
-        }
-
-        return list;
-    }
-
-    private static Array PythonToArray(IntPtr pyObj, Type elementType)
-    {
-        // Array.CreateInstance over a runtime element type has no
-        // ahead-of-time-safe equivalent: the array code for that element type may
-        // never have been generated. Tracked in #107.
-        var len = NativeMethods.PySequence_Length(pyObj);
-        if (len < 0)
-        {
-            NativeMethods.PyErr_Clear();
-#pragma warning disable IL3050
-            return Array.CreateInstance(elementType, 0);
-#pragma warning restore IL3050
-        }
-
-#pragma warning disable IL3050
-        var result = Array.CreateInstance(elementType, (int)len);
-#pragma warning restore IL3050
-        for (nint i = 0; i < len; i++)
-        {
-            var item = NativeMethods.PySequence_GetItem(pyObj, i); // new ref
-            try
-            {
-                result.SetValue(FromPython(item, elementType), (int)i);
-            }
-            finally
-            {
-                NativeMethods.Py_DecRef(item);
-            }
-        }
-
         return result;
     }
 
@@ -1239,41 +1100,6 @@ internal static class TypeConverter
         }
 
         return pyTuple;
-    }
-
-    /// <summary>
-    /// Converts a Python tuple to a typed .NET ValueTuple via reflection.
-    /// GIL must be held by caller.
-    /// </summary>
-    private static object TupleFromPython(IntPtr pyTuple, Type valueTupleType)
-    {
-        var len = NativeMethods.PyTuple_Size(pyTuple);
-        if (len < 0)
-        {
-            NativeMethods.PyErr_Clear();
-            throw new PyInteropException(
-                $"Expected a Python tuple but got a '{GetPythonTypeName(pyTuple)}'.");
-        }
-
-        var typeArgs = valueTupleType.GetGenericArguments();
-        if (len != typeArgs.Length)
-        {
-            throw new PyInteropException(
-                $"Python tuple has {len} elements but target ValueTuple has {typeArgs.Length}.");
-        }
-
-        var items = new object?[len];
-        for (var i = 0; i < len; i++)
-        {
-            var borrowed = NativeMethods.PyTuple_GetItem(pyTuple, i);
-            items[i] = FromPython(borrowed, typeArgs[i]);
-        }
-
-        // ValueTuple.Create only supports up to 8 items — use Activator for generic construction.
-        // Tracked in #107, along with the other runtime-constructed generics here.
-#pragma warning disable IL2067
-        return Activator.CreateInstance(valueTupleType, items)!;
-#pragma warning restore IL2067
     }
 
     /// <summary>
