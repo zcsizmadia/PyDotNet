@@ -234,6 +234,11 @@ try:
 except ImportError:
     pyarrow = None
 
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class ArrowTests(unittest.TestCase):
@@ -257,6 +262,56 @@ class ArrowTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class DLPackTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.Calculator = pydotnet.load(LIBRARY).Calculator
+
+    def test_result_is_a_pydotnet_dlpack_array(self):
+        table = self.Calculator(1).table(2, 3)
+        self.assertIsInstance(table, pydotnet.DLPackArray)
+        self.assertIsInstance(table, pydotnet.DLPackExportable)
+        self.assertEqual(table.shape, (2, 3))
+        self.assertEqual(table.__dlpack_device__(), (1, 0))
+        self.assertIn("unread", repr(table))
+
+    def test_dlpack_array_crosses_back_into_dotnet(self):
+        calculator = self.Calculator(1)
+        table = calculator.table(2, 2)          # 1, 2, 3, 4
+        self.assertEqual(calculator.add_tensor(table), [2, 2])
+        self.assertEqual(calculator.add(0), 11.0)
+
+    def test_dlpack_array_is_read_once(self):
+        calculator = self.Calculator()
+        table = calculator.table(1, 1)
+        calculator.add_tensor(table)
+        with self.assertRaisesRegex(TypeError, "already been read"):
+            calculator.add_tensor(table)
+
+    def test_dlpack_array_cannot_be_constructed(self):
+        with self.assertRaises(TypeError):
+            pydotnet.DLPackArray()
+
+    def test_non_dlpack_argument_is_a_type_error(self):
+        with self.assertRaisesRegex(TypeError, "does not support DLPack"):
+            self.Calculator().add_tensor([1.0, 2.0])
+
+    @unittest.skipUnless(numpy, "numpy is not installed")
+    def test_numpy_reads_dotnet_memory(self):
+        table = numpy.from_dlpack(self.Calculator(10).table(2, 3))
+        self.assertEqual(table.shape, (2, 3))
+        self.assertEqual(table.dtype, numpy.float64)
+        self.assertEqual(table.tolist(), [[10.0, 11.0, 12.0], [13.0, 14.0, 15.0]])
+
+    @unittest.skipUnless(numpy, "numpy is not installed")
+    def test_numpy_array_reaches_dotnet(self):
+        calculator = self.Calculator()
+        self.assertEqual(calculator.add_tensor(numpy.arange(6, dtype=numpy.float64).reshape(2, 3)), [2, 3])
+        self.assertEqual(calculator.add(0), 15.0)
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class StubTests(unittest.TestCase):
 
     def test_stub_is_the_generated_one(self):
@@ -272,6 +327,8 @@ class StubTests(unittest.TestCase):
         self.assertIn("def registers(self) -> memoryview:", text)
         self.assertIn("def ledger(self) -> ArrowStream:", text)
         self.assertIn("from pydotnet import ArrowStream", text)
+        self.assertIn("def table(self, rows: int, columns: int) -> DLPackArray:", text)
+        self.assertIn("def add_tensor(self, tensor: DLPackExportable) -> list[int]:", text)
         self.assertIn("def save(self) -> Handle[Literal['PyDotNet.Hosting.TestLibrary.Snapshot']]:", text)
 
     def test_stubgen_writes_the_pyi_and_it_parses(self):

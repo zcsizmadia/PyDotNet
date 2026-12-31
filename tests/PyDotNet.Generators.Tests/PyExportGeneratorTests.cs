@@ -662,6 +662,61 @@ public sealed class PyExportGeneratorTests
         await Assert.That(source).Contains("global::PyDotNet.Exports.PyMemoryResult.WrapAsync(self.LoadAsync())");
     }
 
+    [Test]
+    public async Task DLPackArrays_AreImportedAndExported()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            using PyDotNet.Types;
+
+            namespace Sample;
+
+            [PyExport]
+            public static class Tensors
+            {
+                public static DLPackArray Scale(DLPackTensor tensor, double factor) => DLPackArray.Create<double>(new double[1], 1);
+
+                public static long Count(DLPackTensor? tensor = null) => tensor?.ElementCount ?? 0;
+
+                public static Task<DLPackArray> LoadAsync() => Task.FromResult(DLPackArray.Create<float>(new float[2], 2));
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("from pydotnet import DLPackArray");
+        await Assert.That(stub).Contains("from pydotnet import DLPackExportable");
+        await Assert.That(stub).Contains("def scale(tensor: DLPackExportable, factor: float) -> DLPackArray: ...");
+        await Assert.That(stub).Contains("def count(tensor: DLPackExportable | None = ...) -> int: ...");
+        await Assert.That(stub).Contains("def load_async() -> Awaitable[DLPackArray]: ...");
+
+        var source = result.Source!;
+        await Assert.That(source).Contains(
+            "using var __dlpack_tensor = global::PyDotNet.Exports.PyDLPackArgument.Import(tensor, \"Tensors.scale() argument 'tensor'\", false);");
+        await Assert.That(source).Contains("global::Sample.Tensors.Scale(__dlpack_tensor!, factor)");
+        await Assert.That(source).Contains("global::Sample.Tensors.Count(__dlpack_tensor)");
+    }
+
+    [Test]
+    public async Task DLPackParameters_OnAsyncMethods_AreReported()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            using PyDotNet.Types;
+
+            namespace Sample;
+
+            [PyExport]
+            public static class Tensors
+            {
+                public static Task<int> M(DLPackTensor tensor) => Task.FromResult(0);
+            }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX003"]);
+        await Assert.That(result.GeneratorDiagnostics[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)).Contains("async methods");
+    }
+
     private const string ArrowSample = """
         using Apache.Arrow;
         using Apache.Arrow.Ipc;

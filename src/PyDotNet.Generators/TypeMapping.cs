@@ -208,6 +208,17 @@ internal sealed class TypeMapping(string currentModule)
     }
 
     /// <summary>The stub spelling of a span parameter: any object with a buffer (PEP 688).</summary>
+    /// <summary>Whether <paramref name="type"/> is a <c>DLPackTensor</c>, imported from any DLPack producer.</summary>
+    internal static bool IsDLPackParameter(ITypeSymbol type) =>
+        type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString() == "PyDotNet.Types.DLPackTensor";
+
+    /// <summary>The stub spelling of a DLPack parameter: anything with <c>__dlpack__</c>.</summary>
+    internal string DLPackStub()
+    {
+        Imports.Add("from pydotnet import DLPackExportable");
+        return "DLPackExportable";
+    }
+
     internal string SpanStub()
     {
         Imports.Add("from collections.abc import Buffer");
@@ -374,6 +385,14 @@ internal sealed class TypeMapping(string currentModule)
             case SpecialType.System_Object:
                 Imports.Add("from typing import Any");
                 return "Any";
+        }
+
+        // .NET memory lent to a DLPack consumer: a result only. A parameter takes a
+        // DLPackTensor instead, which the wrapper imports itself (DLPackParameter).
+        if (toPython && type.ToDisplayString() == "PyDotNet.Types.DLPackArray")
+        {
+            Imports.Add("from pydotnet import DLPackArray");
+            return "DLPackArray";
         }
 
         if (type is IArrayTypeSymbol array)

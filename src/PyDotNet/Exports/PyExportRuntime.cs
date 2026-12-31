@@ -129,6 +129,47 @@ internal static unsafe class PyExportRuntime
             stream._capsule = capsule
             return stream
 
+        class DLPackArray:
+            '''An array of .NET memory, read through the DLPack protocol.
+
+            Pass it to any DLPack consumer: numpy.from_dlpack(a), torch.from_dlpack(a) or
+            jax.numpy.from_dlpack(a). Nothing is copied: the consumer's array views the .NET
+            memory, which stays pinned until that array is freed. It can be read once.
+            '''
+
+            __slots__ = ('_capsule', 'shape')
+
+            def __new__(cls, *args, **kwargs):
+                raise TypeError("cannot create 'pydotnet.DLPackArray' instances: .NET returns them")
+
+            def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
+                if copy:
+                    raise BufferError("pydotnet.DLPackArray can only be shared, not copied")
+                if dl_device is not None and tuple(dl_device) != (1, 0):
+                    raise BufferError("pydotnet.DLPackArray is in CPU memory")
+                capsule = self._capsule
+                if capsule is None:
+                    raise RuntimeError(
+                        "this array has already been read; call the .NET method again to read "
+                        "the data a second time")
+                self._capsule = None
+                return capsule
+
+            def __dlpack_device__(self):
+                return (1, 0)  # kDLCPU, device 0
+
+            def __repr__(self):
+                state = 'read' if self._capsule is None else 'unread'
+                return f"<pydotnet.DLPackArray shape={self.shape} {state}>"
+
+        DLPackArray.__module__ = 'pydotnet'
+
+        def _dlpack_array(capsule, shape):
+            array = object.__new__(DLPackArray)
+            array._capsule = capsule
+            array.shape = shape
+            return array
+
         def _wrap(cls, handle):
             obj = object.__new__(cls)
             obj._pydotnet_handle = handle
@@ -227,6 +268,7 @@ internal static unsafe class PyExportRuntime
     private static IntPtr _wrap;
     private static IntPtr _memoryview;
     private static IntPtr _arrowStream;
+    private static IntPtr _dlpackArray;
 
     // The helper's equality, hashing and installation entry points, kept alive with it.
     private static readonly List<PyObject> _helpers = [];
@@ -468,6 +510,7 @@ internal static unsafe class PyExportRuntime
         _wrap = GetAttribute(module, "_wrap");
         _memoryview = GetAttribute(module, "_memoryview");
         _arrowStream = GetAttribute(module, "_arrow_stream");
+        _dlpackArray = GetAttribute(module, "_dlpack_array");
         _handleClass = GetAttribute(module, "Handle");
         _baseClass = GetAttribute(module, "ClrObject");
     }
@@ -676,6 +719,72 @@ internal static unsafe class PyExportRuntime
         }
     }
 
+    /// <summary>
+    /// Wraps a <c>dltensor</c> capsule as a <c>pydotnet.DLPackArray</c> of the given shape,
+    /// which takes over the reference. Returns a new reference. The caller holds the GIL.
+    /// </summary>
+    /// <param name="capsule">A new reference to the capsule; stolen, even on failure.</param>
+    /// <param name="shape">The array's shape, shown to Python as a tuple.</param>
+    internal static IntPtr ToDLPackArray(IntPtr capsule, IReadOnlyList<long> shape)
+    {
+        try
+        {
+            if (_dlpackArray == IntPtr.Zero)
+            {
+                EnterHoldingGil();
+                try
+                {
+                    EnsureHelper();
+                }
+                finally
+                {
+                    Monitor.Exit(_sync);
+                }
+            }
+
+            var dims = NativeMethods.PyTuple_New(shape.Count);
+            if (dims == IntPtr.Zero)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            for (var i = 0; i < shape.Count; i++)
+            {
+                _ = NativeMethods.PyTuple_SetItem(dims, i, NativeMethods.PyLong_FromLongLong(shape[i])); // steals
+            }
+
+            var args = NativeMethods.PyTuple_New(2);
+            if (args == IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(dims);
+                PythonException.ThrowIfPythonErrorOccurred();
+            }
+
+            try
+            {
+                NativeMethods.Py_IncRef(capsule);
+                _ = NativeMethods.PyTuple_SetItem(args, 0, capsule); // steals
+                _ = NativeMethods.PyTuple_SetItem(args, 1, dims); // steals
+                var array = NativeMethods.PyObject_CallObject(_dlpackArray, args);
+                if (array == IntPtr.Zero)
+                {
+                    PythonException.ThrowIfPythonErrorOccurred();
+                    throw new PyInteropException("Could not wrap a DLPack tensor for Python.");
+                }
+
+                return array;
+            }
+            finally
+            {
+                NativeMethods.Py_DecRef(args);
+            }
+        }
+        finally
+        {
+            NativeMethods.Py_DecRef(capsule);
+        }
+    }
+
     private static IntPtr Wrap(IntPtr cls, object value)
     {
         var type = value.GetType();
@@ -857,6 +966,12 @@ internal static unsafe class PyExportRuntime
             {
                 NativeMethods.Py_DecRef(_arrowStream);
                 _arrowStream = IntPtr.Zero;
+            }
+
+            if (_dlpackArray != IntPtr.Zero)
+            {
+                NativeMethods.Py_DecRef(_dlpackArray);
+                _dlpackArray = IntPtr.Zero;
             }
 
             if (_handleClass != IntPtr.Zero)

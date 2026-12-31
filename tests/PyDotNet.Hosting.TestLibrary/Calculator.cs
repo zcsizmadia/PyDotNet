@@ -59,6 +59,25 @@ public sealed class Calculator(double start = 0)
 
     private readonly double[] _registers = new double[4];
 
+    /// <summary>A rows-by-columns table of running totals, as a DLPack array.</summary>
+    public PyDotNet.Types.DLPackArray Table(int rows, int columns)
+    {
+        var values = new double[rows * columns];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = Total + i;
+        }
+
+        return PyDotNet.Types.DLPackArray.Create<double>(values, rows, columns);
+    }
+
+    /// <summary>Adds every value of a float64 tensor, read in place; returns its shape.</summary>
+    public long[] AddTensor(PyDotNet.Types.DLPackTensor tensor)
+    {
+        AddAll(tensor.AsSpan<double>());
+        return [.. tensor.Shape];
+    }
+
     /// <summary>The total and operation count, as one Arrow row.</summary>
     public Apache.Arrow.RecordBatch Ledger() => new Apache.Arrow.RecordBatch.Builder()
         .Append("total", false, new Apache.Arrow.DoubleArray.Builder().Append(Total).Build())

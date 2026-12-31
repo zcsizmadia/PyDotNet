@@ -26,6 +26,8 @@ __all__ = [
     "ArrowArrayExportable",
     "ArrowStream",
     "ArrowStreamExportable",
+    "DLPackArray",
+    "DLPackExportable",
     "Handle",
     "evaluate",
     "load",
@@ -275,7 +277,7 @@ def _retain(expression, abandoned=0):
 _start()
 
 # Defined by PyDotNet in the interpreter when it attaches.
-from _pydotnet_exports import ArrowStream, Handle  # noqa: E402
+from _pydotnet_exports import ArrowStream, DLPackArray, Handle  # noqa: E402
 
 
 @_typing.runtime_checkable
@@ -291,3 +293,13 @@ class ArrowStreamExportable(_typing.Protocol):
     Polars DataFrame, a pandas DataFrame (2.2 and later), or a pydotnet.ArrowStream."""
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
+
+
+@_typing.runtime_checkable
+class DLPackExportable(_typing.Protocol):
+    """Anything a DLPack consumer can read: a NumPy array, a PyTorch tensor, a JAX array,
+    or a pydotnet.DLPackArray."""
+
+    def __dlpack__(self, *, stream: object | None = None) -> object: ...
+
+    def __dlpack_device__(self) -> tuple[int, int]: ...
