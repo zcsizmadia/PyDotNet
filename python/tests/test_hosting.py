@@ -16,6 +16,7 @@ import sys
 import textwrap
 import threading
 import unittest
+from unittest import mock
 
 PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_ROOT not in sys.path:
@@ -32,6 +33,50 @@ def run_child(code, timeout=120):
         capture_output=True, text=True, timeout=timeout,
         env={**os.environ, "PYTHONFAULTHANDLER": "1"},
     )
+
+
+class DiscoveryTests(unittest.TestCase):
+    """Where the loader looks for .NET, with the machine faked: no .NET is started."""
+
+    def test_windows_architecture_is_the_interpreters_not_the_cpus(self):
+        # platform.machine() reports the native CPU on Windows (WMI, 3.12+), even in x64
+        # Python emulated on ARM64; the interpreter's platform tag is what decides.
+        cases = {"win-amd64": "x64", "win-arm64": "arm64", "win32": "x86"}
+        for tag, expected in cases.items():
+            with mock.patch.object(pydotnet, "_IS_WINDOWS", True), \
+                    mock.patch("sysconfig.get_platform", return_value=tag), \
+                    mock.patch("platform.machine", return_value="ARM64"):
+                self.assertEqual(pydotnet._architecture(), expected, tag)
+
+    @unittest.skipUnless(ctypes.sizeof(ctypes.c_void_p) == 8, "a 64-bit interpreter")
+    def test_x64_under_rosetta_tries_the_x64_install_first(self):
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("DOTNET_ROOT")}
+        with mock.patch.object(pydotnet, "_IS_WINDOWS", False), \
+                mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch("platform.machine", return_value="x86_64"), \
+                mock.patch("shutil.which", return_value=None), \
+                mock.patch.dict(os.environ, environ, clear=True):
+            roots = list(pydotnet._dotnet_roots())
+        self.assertEqual(roots[-2:], ["/usr/local/share/dotnet/x64", "/usr/local/share/dotnet"])
+
+    def test_a_hostfxr_that_will_not_load_is_skipped(self):
+        loaded = object()
+
+        def cdll(path):
+            if path == "wrong-arch":
+                raise OSError("[WinError 193] %1 is not a valid Win32 application")
+            return loaded
+
+        with mock.patch.object(pydotnet, "_hostfxr_candidates", return_value=iter(["wrong-arch", "right"])), \
+                mock.patch("ctypes.CDLL", side_effect=cdll):
+            self.assertIs(pydotnet._load_hostfxr(), loaded)
+
+    def test_no_loadable_hostfxr_names_what_failed(self):
+        with mock.patch.object(pydotnet, "_hostfxr_candidates", return_value=iter(["wrong-arch"])), \
+                mock.patch("ctypes.CDLL", side_effect=OSError("bad image")), \
+                self.assertRaises(ImportError) as caught:
+            pydotnet._load_hostfxr()
+        self.assertIn("wrong-arch: bad image", str(caught.exception))
 
 
 class AttachTests(unittest.TestCase):
