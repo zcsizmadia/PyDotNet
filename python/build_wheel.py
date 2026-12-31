@@ -27,7 +27,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.join(ROOT, "python", "pydotnet")
 EMBEDDING = os.path.join(ROOT, "src", "PyDotNet.Embedding")
 
+# The import package, and the distribution that installs it. They differ because "pydotnet"
+# on PyPI belongs to an unrelated 2017 project: `pip install pydotnet-host`, `import pydotnet`.
 NAME = "pydotnet"
+DISTRIBUTION = "pydotnet-host"
+# The distribution name as wheel file names and .dist-info folders spell it (PEP 427).
+WHEEL_NAME = DISTRIBUTION.replace("-", "_")
 FRAMEWORK = "net10.0"
 REQUIRES_PYTHON = ">=3.11"
 
@@ -101,10 +106,13 @@ def metadata(ver):
         readme = handle.read()
     headers = [
         "Metadata-Version: 2.1",
-        f"Name: {NAME}",
+        f"Name: {DISTRIBUTION}",
         f"Version: {ver}",
         "Summary: Call C# classes from Python: starts .NET in this process and loads PyDotNet into it.",
         "Home-page: https://github.com/zcsizmadia/PyDotNet",
+        "Project-URL: Documentation, https://zcsizmadia.github.io/PyDotNet/guides/exports.html",
+        "Project-URL: Source, https://github.com/zcsizmadia/PyDotNet",
+        "Project-URL: Changelog, https://github.com/zcsizmadia/PyDotNet/blob/main/CHANGELOG.md",
         "Author: Zoltan Csizmadia",
         "License: MIT",
         f"Requires-Python: {REQUIRES_PYTHON}",
@@ -131,7 +139,7 @@ def record_line(name, data):
 
 
 def write_wheel(out, ver, runtime):
-    dist_info = f"{NAME}-{ver}.dist-info"
+    dist_info = f"{WHEEL_NAME}-{ver}.dist-info"
     with open(os.path.join(ROOT, "LICENSE"), "rb") as handle:
         license_text = handle.read()
 
@@ -144,7 +152,7 @@ def write_wheel(out, ver, runtime):
     files.append((f"{dist_info}/RECORD", record.encode("utf-8")))
 
     os.makedirs(out, exist_ok=True)
-    path = os.path.join(out, f"{NAME}-{ver}-py3-none-any.whl")
+    path = os.path.join(out, f"{WHEEL_NAME}-{ver}-py3-none-any.whl")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in files:

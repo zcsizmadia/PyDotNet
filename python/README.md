@@ -21,7 +21,7 @@ name afterwards. A value whose .NET type is neither exported nor converted arriv
 [#177](https://github.com/zcsizmadia/PyDotNet/issues/177)). Python can pass it back to
 .NET but not look inside it. `python -m pydotnet stubgen Calc.dll -o typings/` writes the module's
 `.pyi` stub, which the source generator produced when the assembly was built. See
-[Exporting C# classes to Python](../docs/exports.md).
+[Exporting C# classes to Python](https://zcsizmadia.github.io/PyDotNet/guides/exports.html).
 
 The loader is the Python standard library only: `ctypes` and `hostfxr`. There is no
 compiled component and no dependency, which is why it does not use `clr_loader`.
@@ -31,8 +31,17 @@ wheel is `py3-none-any`: one file for every Python version and platform.
 ## Installing
 
 ```bash
+pip install pydotnet-host
+```
+
+The distribution is `pydotnet-host` (the name `pydotnet` on PyPI belongs to an unrelated
+project); the package it installs is still `import pydotnet`. Each
+[GitHub release](https://github.com/zcsizmadia/PyDotNet/releases) also carries the wheel.
+To build it from a checkout instead:
+
+```bash
 python -I python/build_wheel.py --out dist     # needs the .NET SDK
-pip install dist/pydotnet-*-py3-none-any.whl
+pip install dist/pydotnet_host-*-py3-none-any.whl
 ```
 
 The wheel carries PyDotNet's managed files, built for .NET 10 and set to run on the newest
@@ -71,4 +80,4 @@ wheel puts them.
 
 The tests use only `unittest` and run in CI on Windows, Linux x64 and arm64, and macOS,
 each with a GIL and a free-threaded Python
-([workflow](../.github/workflows/reverse-hosting.yml)).
+([workflow](https://github.com/zcsizmadia/PyDotNet/blob/main/.github/workflows/reverse-hosting.yml)).

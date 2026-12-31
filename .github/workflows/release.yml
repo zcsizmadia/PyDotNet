@@ -101,7 +101,7 @@ jobs:
         shell: bash
         run: |
           WHEEL_VERSION="$(python3 -I python/build_wheel.py --version "${TAG_NAME#v}" --print-version)"
-          WHEEL_FILE="./wheel/pydotnet-$WHEEL_VERSION-py3-none-any.whl"
+          WHEEL_FILE="./wheel/pydotnet_host-$WHEEL_VERSION-py3-none-any.whl"
           if [[ ! -f "$WHEEL_FILE" ]] || [[ "$(ls ./wheel/*.whl | wc -l)" -ne 1 ]]; then
             echo "::error::Expected exactly $WHEEL_FILE in the downloaded artifact, found: $(ls ./wheel)"
             exit 1
@@ -193,8 +193,15 @@ jobs:
           for NUPKG in $TARGET_NUPKGS; do
             gh release upload "$TAG_NAME" "./nupkgs/$NUPKG.$TAG_VERSION.nupkg" --clobber
           done
-          # The wheel goes on the release only; it isn't published to PyPI.
           gh release upload "$TAG_NAME" "$WHEEL_FILE" --clobber
+
+      # Handed to the pypi job below: the wheel checked against the tag and attested here.
+      - name: Keep the checked wheel for PyPI
+        uses: actions/upload-artifact@v7
+        with:
+          name: pypi-wheel
+          path: ${{ env.WHEEL_FILE }}
+          if-no-files-found: error
 
       # Trusted publishing: nuget.org exchanges this job's GitHub OIDC token for an API key
       # that lasts an hour, so no long-lived key is stored in the repository to leak or
@@ -227,3 +234,29 @@ jobs:
               --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
               --skip-duplicate
           done
+
+  # Trusted publishing to PyPI, as its own job so that only this step's OIDC token can
+  # publish there and the job can run in the pypi environment. The trusted publisher on
+  # PyPI names project pydotnet-host, owner zcsizmadia, repository PyDotNet, workflow
+  # release.yml and environment pypi. Runs after the release job, so the wheel was
+  # already checked against the tag, attested and attached to the GitHub release.
+  pypi:
+    needs: release
+    runs-on: ubuntu-latest
+    name: Publish to PyPI
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pydotnet-host/
+    permissions:
+      id-token: write  # For PyPI trusted publishing
+    steps:
+      - name: Download the checked wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: pypi-wheel
+          path: dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
