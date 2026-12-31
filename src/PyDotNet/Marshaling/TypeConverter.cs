@@ -198,7 +198,8 @@ internal static class TypeConverter
 
         if (typeof(T) == typeof(string))
         {
-            return (T)(object)PythonToString(pyObj);
+            object text = PythonToString(pyObj);
+            return (T)text;
         }
 
         // General path — handles remaining types and PyObject subclasses.
