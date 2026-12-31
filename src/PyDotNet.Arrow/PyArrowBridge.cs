@@ -26,7 +26,7 @@ namespace PyDotNet.Arrow;
 /// PyDotNet.DataFrames' <c>PolarsModule.FromArrow</c>. It can be read once.
 /// </para>
 /// <code>
-/// using var table = df.AsPyObject();                       // a Polars frame
+/// var table = df.AsPyObject();   // a Polars frame; borrowed from df, so not disposed here
 /// using IArrowArrayStream stream = PyArrowBridge.ImportStream(table);
 /// while (await stream.ReadNextRecordBatchAsync() is { } batch)
 /// {

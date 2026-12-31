@@ -343,6 +343,25 @@ public sealed class NumpyExtendedTests
         await Assert.That(broadcasted.IsOnGpu).IsFalse();
     }
 
+    [Test]
+    public async Task ToArray_ReadOnlyContiguousArray_Copies()
+    {
+        // Broadcasting (3,) to (1, 3) is C-contiguous but read-only, so ToArray used to take
+        // the DLPack path, which NumPy refuses for read-only arrays.
+        using var interp = PyRuntime.CreateInterpreter();
+        using var np = CreateNp(interp);
+        using var arr = np.FromSpan<double>(new double[] { 1.0, 2.0, 3.0 });
+        using var broadcasted = np.BroadcastTo(arr, new long[] { 1, 3 });
+        await Assert.That(broadcasted.IsContiguous).IsTrue();
+        await Assert.That(broadcasted.ToArray<double>()).IsEquivalentTo([1.0, 2.0, 3.0]);
+
+        // One expression, so nothing is left behind in __main__.
+        using var raw = interp.Evaluate(
+            "(lambda a: (a.setflags(write=False), a)[1])(__import__('numpy').arange(4, dtype='int64'))");
+        using var readOnly = NdArray.FromPyObject(raw);
+        await Assert.That(readOnly.ToArray<long>()).IsEquivalentTo([0L, 1L, 2L, 3L]);
+    }
+
     // ── NumpyModule.Pad ───────────────────────────────────────────────────
 
     [Test]

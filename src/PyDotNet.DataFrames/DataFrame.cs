@@ -545,16 +545,10 @@ public sealed class DataFrame : IDisposable
         return FromPyObject(result);
     }
 
-    private static readonly Dictionary<string, (string Pandas, string Polars)> PivotAggregates = new(StringComparer.Ordinal)
+    // The same name on both: a pandas aggfunc, and a Polars expression method.
+    private static readonly HashSet<string> PivotAggregates = new(StringComparer.Ordinal)
     {
-        ["first"] = ("first", "first"),
-        ["last"] = ("last", "last"),
-        ["sum"] = ("sum", "sum"),
-        ["mean"] = ("mean", "mean"),
-        ["median"] = ("median", "median"),
-        ["min"] = ("min", "min"),
-        ["max"] = ("max", "max"),
-        ["count"] = ("count", "len"),
+        "first", "last", "sum", "mean", "median", "min", "max", "count",
     };
 
     /// <summary>
@@ -563,6 +557,8 @@ public sealed class DataFrame : IDisposable
     /// <c>pivot_table</c>, Polars <c>pivot</c>). Both backends return the same flat frame:
     /// <paramref name="index"/> first, then the new columns, named by their value as text and
     /// sorted; rows sorted by <paramref name="index"/>; a missing combination is null.
+    /// Aggregates skip null values, as pandas does: a combination whose values are all null
+    /// is null, or 0 for <c>sum</c> and <c>count</c>.
     /// </summary>
     /// <param name="index">The column whose values become the rows.</param>
     /// <param name="on">The column whose values become the new columns.</param>
@@ -580,10 +576,10 @@ public sealed class DataFrame : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(values);
         ArgumentNullException.ThrowIfNull(aggregate);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!PivotAggregates.TryGetValue(aggregate, out var names))
+        if (!PivotAggregates.Contains(aggregate))
         {
             throw new ArgumentException(
-                $"Unknown aggregate '{aggregate}'. Use one of: {string.Join(", ", PivotAggregates.Keys)}.",
+                $"Unknown aggregate '{aggregate}'. Use one of: {string.Join(", ", PivotAggregates)}.",
                 nameof(aggregate));
         }
 
@@ -595,7 +591,7 @@ public sealed class DataFrame : IDisposable
                 ["index"] = index,
                 ["columns"] = on,
                 ["values"] = values,
-                ["aggfunc"] = names.Pandas,
+                ["aggfunc"] = aggregate,
                 ["dropna"] = false,
             });
 
@@ -611,13 +607,34 @@ public sealed class DataFrame : IDisposable
         }
         else
         {
-            using var pivot = _obj.GetAttr("pivot");
+            // Aggregate each (index, on) group first, skipping nulls, then pivot the one row
+            // each group has left. Polars' own pivot aggregates would count null rows, and
+            // would fill a combination with no rows with 0 for sum and len, where pandas leaves
+            // it null: df.group_by([index, on]).agg(pl.col(values).drop_nulls().<fn>().alias(values))
+            using var polars = ImportPolars();
+            using var colFn = polars.GetAttr("col");
+            using var column = colFn.Call(values);
+            using var dropNulls = column.GetAttr("drop_nulls");
+            using var nonNull = dropNulls.Call();
+            using var aggregateFn = nonNull.GetAttr(aggregate);
+            using var aggregated = aggregateFn.Call();
+            using var aliasFn = aggregated.GetAttr("alias");
+            using var expression = aliasFn.Call(values);
+
+            using var groupByFn = _obj.GetAttr("group_by");
+            using var grouped = groupByFn.Call(
+                [new List<object?> { index, on }],
+                new Dictionary<string, object?> { ["maintain_order"] = true });
+            using var aggFn = grouped.GetAttr("agg");
+            using var perGroup = aggFn.Call(expression);
+
+            using var pivot = perGroup.GetAttr("pivot");
             using var wide = pivot.Call([], new Dictionary<string, object?>
             {
                 ["on"] = on,
                 ["index"] = index,
                 ["values"] = values,
-                ["aggregate_function"] = names.Polars,
+                ["aggregate_function"] = null,
                 ["sort_columns"] = true,
             });
             using var sort = wide.GetAttr("sort");

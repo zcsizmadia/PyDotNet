@@ -16,6 +16,13 @@ namespace PyDotNet.Extensions.Hosting;
 /// into Python; it maps the record and hands it to the logger.
 /// </para>
 /// <para>
+/// Python's root logger defaults to WARNING, so <see cref="Install"/> lowers it to the
+/// forwarding level when it is higher; otherwise no INFO record would ever reach the handler.
+/// That also lets other root handlers (one from <c>logging.basicConfig()</c>, say) see the
+/// lower levels, unless they set a level of their own. <see cref="Uninstall"/> puts the
+/// previous level back, unless something else has changed it since.
+/// </para>
+/// <para>
 /// Records arriving after <see cref="Uninstall"/> are dropped: the flag is cleared before
 /// the handler is removed, so a record emitted concurrently with shutdown goes nowhere
 /// rather than reaching a logger factory the host may already have disposed.
@@ -45,11 +52,20 @@ internal sealed class PythonLoggingForwarder
                 except Exception:
                     self.handleError(record)
 
+            def detach(self):
+                root = logging.getLogger()
+                root.removeHandler(self)
+                # Restore the root level install lowered, unless someone has set it since.
+                if self._lowered is not None and root.level == self.level:
+                    root.setLevel(self._lowered)
+
         def install(forward, level):
             handler = PyDotNetHandler(forward, level)
+            handler._lowered = None
             root = logging.getLogger()
             root.addHandler(handler)
             if root.level > level:
+                handler._lowered = root.level
                 root.setLevel(level)
             return handler
         """;
@@ -109,10 +125,8 @@ internal sealed class PythonLoggingForwarder
             return;
         }
 
-        using var interpreter = PyRuntime.CreateInterpreter();
-        using var root = interpreter.Evaluate("__import__('logging').getLogger()");
-        using var remove = root.GetAttr("removeHandler");
-        using var _ = remove.Call(handler);
+        using var detach = handler.GetAttr("detach");
+        using var _ = detach.Call();
     }
 
     private void Forward(string name, int level, string message, string? excType, string? excMessage, string? traceback)

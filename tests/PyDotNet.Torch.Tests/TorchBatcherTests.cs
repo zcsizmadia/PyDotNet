@@ -174,6 +174,47 @@ public sealed class TorchBatcherTests
     }
 
     [Test]
+    public async Task CancelledRequest_ItsInputDisposed_DoesNotFailItsBatch()
+    {
+        // The cancelled request is already in the batch that is waiting out MaxDelay, and
+        // its caller disposes the input, as the documented pattern does once its task is
+        // done. The batch must still run for everyone else.
+        using var model = Doubler();
+        await using var batcher = new TorchBatcher(_interp!, model, new TorchBatcherOptions
+        {
+            MaxBatchSize = 100,
+            MaxDelay = TimeSpan.FromMilliseconds(800),
+        });
+
+        var cancelled = Example(5, 5);
+        using var kept = Example(1, 2);
+        using var cts = new CancellationTokenSource();
+
+        var dropped = batcher.InferAsync(cancelled, cts.Token);
+        await Task.Delay(150);  // gathered: the batch is now filling
+        var running = batcher.InferAsync(kept);
+        await cts.CancelAsync();
+        await Assert.That(async () => await dropped).Throws<OperationCanceledException>();
+        cancelled.Dispose();
+
+        using var row = await running;
+        await Assert.That(row.ToArray<float>()).IsEquivalentTo(new[] { 2f, 4f });
+    }
+
+    [Test]
+    public async Task Input_CanBeDisposedAsSoonAsItsTaskCompletes()
+    {
+        using var model = Doubler();
+        await using var batcher = new TorchBatcher(_interp!, model, new TorchBatcherOptions { MaxDelay = TimeSpan.Zero });
+
+        var input = Example(3, 4);
+        var task = batcher.InferAsync(input);
+        input.Dispose();  // the batcher holds its own reference
+        using var row = await task;
+        await Assert.That(row.ToArray<float>()).IsEquivalentTo(new[] { 6f, 8f });
+    }
+
+    [Test]
     public async Task Dispose_RunsWhatIsQueued_ThenRefusesMore()
     {
         using var model = Doubler();

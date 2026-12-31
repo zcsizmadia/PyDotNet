@@ -206,7 +206,7 @@ using var logits = await batcher.InferAsync(input, cancellationToken);
 - **Shapes.** Each request is one example, without the batch dimension. A batch stacks requests of the same shape along a new first dimension. The model must return a tensor whose first dimension is the batch, and each caller gets its row. A request of a different shape waits for the next batch rather than failing the current one.
 - **When a batch runs.** When it is full, or `MaxDelay` after its first request arrived: `MaxDelay` is the most latency batching adds. Batches run one at a time, in `torch.inference_mode()`. If the forward pass throws, every request in that batch fails with the exception.
 - **Back-pressure.** At most `Capacity` requests (default 1024) wait to be batched; beyond that, `InferAsync` waits for room.
-- **Ownership.** Keep the input alive until its task completes. The returned row is the caller's to dispose. Cancelling a request that hasn't run yet drops it; one already running is computed and its result discarded.
+- **Ownership.** The batcher holds its own reference to each input until its batch has run, so the caller may dispose the input as soon as its task completes or is cancelled. The returned row is the caller's to dispose. Cancelling a request that hasn't run yet drops it; one already running is computed and its result discarded.
 - **Shutdown.** Disposing the batcher runs what's queued, then refuses new requests. The model stays the caller's.
 
 ### Scopes

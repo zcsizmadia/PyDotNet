@@ -172,8 +172,9 @@ public sealed class NdArray : IDisposable
     /// </summary>
     /// <remarks>
     /// The span is only valid while this <see cref="NdArray"/> is alive and undisposed.
-    /// The array must be C-contiguous; call <see cref="Flatten"/> or <see cref="Copy"/>
-    /// first if <see cref="IsContiguous"/> is <see langword="false"/>.
+    /// The array must be C-contiguous and writeable; call <see cref="Flatten"/> or
+    /// <see cref="Copy"/> first if <see cref="IsContiguous"/> is <see langword="false"/> or the
+    /// array is read-only (NumPy won't export a read-only array over DLPack).
     /// </remarks>
     /// <typeparam name="T">Unmanaged element type matching the array's <see cref="DType"/>.</typeparam>
     /// <exception cref="InvalidOperationException">Array is on GPU or non-contiguous.</exception>
@@ -202,16 +203,26 @@ public sealed class NdArray : IDisposable
         where T : unmanaged
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!IsContiguous)
+        if (!IsContiguous || !IsWriteable())
         {
             // A strided view (a slice, a transpose): copy it into C order first, since the
-            // result is a copy anyway. AsSpan can't do this and refuses instead.
+            // result is a copy anyway. AsSpan can't do this and refuses instead. A read-only
+            // array (a broadcast, np.frombuffer, writeable=False) is copied too: NumPy won't
+            // export one over DLPack.
             using var copyFn = _obj.GetAttr("copy");
             using var contiguous = new NdArray(copyFn.Call([], new Dictionary<string, object?> { ["order"] = "C" }));
             return contiguous.ToArray<T>();
         }
 
         return EnsureDLPack().ToArray<T>();
+    }
+
+    // Read each time, not cached with the metadata: setflags(write=...) can change it.
+    private bool IsWriteable()
+    {
+        using var flags = _obj.GetAttr("flags");
+        using var writeable = flags.GetAttr("writeable");
+        return writeable.As<bool>();
     }
 
     // ── Indexing ──────────────────────────────────────────────────────────

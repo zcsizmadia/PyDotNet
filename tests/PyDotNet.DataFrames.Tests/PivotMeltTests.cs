@@ -99,4 +99,58 @@ public sealed class PivotMeltTests
         await Assert.That(() => sales.Pivot("region", "quarter", "amount", "average"))
             .Throws<ArgumentException>();
     }
+
+    // Each aggregate over k=[1,1,2,3,3], c=[a,a,b,a,b], v=[null,5,3,null,4], as the a and b
+    // columns, k=1..3 each: nulls are skipped, a missing combination is null, and an all-null
+    // group is null, or 0 for sum and count. pandas' pivot_table semantics, on both backends.
+    private static readonly (string Aggregate, string Cells)[] NullCases =
+    [
+        ("first", "5,null,null;null,3,4"),
+        ("last", "5,null,null;null,3,4"),
+        ("sum", "5,null,0;null,3,4"),
+        ("mean", "5,null,null;null,3,4"),
+        ("median", "5,null,null;null,3,4"),
+        ("min", "5,null,null;null,3,4"),
+        ("max", "5,null,null;null,3,4"),
+        ("count", "1,null,0;null,1,1"),
+    ];
+
+    // Expressions, not statements: the pandas and Polars tests run in parallel, and nothing
+    // is defined in __main__ for them to share or for other suites to find.
+    private const string NullRows =
+        "dict(k=[1, 1, 2, 3, 3], c=['a', 'a', 'b', 'a', 'b'], v=[None, 5.0, 3.0, None, 4.0])";
+
+    // A cell is "null" for None or NaN (v != v), else its value; columns a and b, by ';'.
+    private const string Cells =
+        "lambda frame: ';'.join(','.join('null' if v is None or v != v else f'{float(v):g}' "
+        + "for v in list(frame[c])) for c in ('a', 'b'))";
+
+    private static async Task CheckPivotNulls(PyInterpreter interp, string module)
+    {
+        using var raw = interp.Evaluate($"__import__('{module}').DataFrame({NullRows})");
+        using var frame = DataFrame.FromPyObject(raw);
+        using var cells = interp.Evaluate(Cells);
+        foreach (var (aggregate, expected) in NullCases)
+        {
+            using var pivoted = frame.Pivot("k", "c", "v", aggregate);
+            using var text = cells.Call(pivoted.AsPyObject());
+            await Assert.That($"{aggregate}: {text.As<string>()}").IsEqualTo($"{aggregate}: {expected}");
+        }
+    }
+
+    [Test]
+    public async Task Polars_Pivot_NullsAndMissingCombinations_MatchPandas()
+    {
+        await PythonEnvironment.SkipIfPolarsUnavailableAsync();
+        using var interp = PyRuntime.CreateInterpreter();
+        await CheckPivotNulls(interp, "polars");
+    }
+
+    [Test]
+    public async Task Pandas_Pivot_NullsAndMissingCombinations()
+    {
+        await PythonEnvironment.SkipIfPandasUnavailableAsync();
+        using var interp = PyRuntime.CreateInterpreter();
+        await CheckPivotNulls(interp, "pandas");
+    }
 }
