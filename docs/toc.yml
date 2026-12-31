@@ -10,7 +10,7 @@
   href: callbacks.md
 - name: Hosting and dependency injection
   href: hosting.md
-- name: Exporting C# classes to Python (preview)
+- name: Exporting C# classes to Python
   href: exports.md
 - name: Performance
   href: performance.md
@@ -26,3 +26,5 @@
   href: torch.md
 - name: Matplotlib
   href: matplotlib.md
+- name: Apache Arrow
+  href: arrow.md

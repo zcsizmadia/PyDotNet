@@ -674,7 +674,7 @@ internal static unsafe class PyExportRuntime
     {
         try
         {
-            // Arrow data also crosses outside exported methods (PyArrowBridge.Export), where
+            // Arrow data also crosses outside exported methods (ArrowExchange.Export), where
             // no module has been loaded yet to define the helper.
             if (_arrowStream == IntPtr.Zero)
             {

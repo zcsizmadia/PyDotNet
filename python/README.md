@@ -1,24 +1,32 @@
-# pydotnet (preview)
+# pydotnet
 
-Load PyDotNet into a Python process: Python owns the process, and .NET is started inside
-it. This is reverse hosting
-([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)): Phase 1
-([#173](https://github.com/zcsizmadia/PyDotNet/issues/173)) and Phase 2a
-([#175](https://github.com/zcsizmadia/PyDotNet/issues/175)). It installs as a wheel, and needs
-.NET 10 or later installed (the runtime, not the SDK).
+Load [PyDotNet](https://github.com/zcsizmadia/PyDotNet) into a Python process and call C#
+classes exported to Python: Python owns the process, and .NET is started inside it (reverse
+hosting, [#105](https://github.com/zcsizmadia/PyDotNet/issues/105)). Install
+`pydotnet-host`, import `pydotnet`. It needs .NET 10 or later installed (the runtime, not
+the SDK).
+
+Exported methods take and return Python's own data without copying where the data allows:
+buffers and NumPy arrays as `Span<T>`, .NET `Memory<T>` lent back as a `memoryview`, DLPack
+tensors (PyTorch, JAX, CuPy), Arrow tables (pyarrow, Polars, pandas), and `Task` results
+awaitable from `asyncio`.
+
+This is not general .NET access: only the classes an assembly exports at build time are
+reachable. To load arbitrary assemblies at run time, use
+[`pythonnet`](https://github.com/pythonnet/pythonnet). See
+[What this is not](https://zcsizmadia.github.io/PyDotNet/guides/exports.html#what-this-is-not).
 
 ```python
 import pydotnet                         # starts .NET and attaches PyDotNet to this interpreter
 pydotnet.evaluate("sum(range(10))")     # '45', evaluated from C# through PyDotNet
 
-calc = pydotnet.load("Calc.dll")        # C# classes marked [PyExport] (Phase 2a, #175)
+calc = pydotnet.load("Calc.dll")        # C# classes marked [PyExport]
 calc.Calculator(10).add(5)
 ```
 
 `load()` returns the Python module the assembly exports, and the module is importable by
 name afterwards. A value whose .NET type is neither exported nor converted arrives as a
-`pydotnet.Handle` (Phase 2b,
-[#177](https://github.com/zcsizmadia/PyDotNet/issues/177)). Python can pass it back to
+`pydotnet.Handle`. Python can pass it back to
 .NET but not look inside it. `python -m pydotnet stubgen Calc.dll -o typings/` writes the module's
 `.pyi` stub, which the source generator produced when the assembly was built. See
 [Exporting C# classes to Python](https://zcsizmadia.github.io/PyDotNet/guides/exports.html).

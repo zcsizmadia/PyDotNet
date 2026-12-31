@@ -68,7 +68,7 @@ The backend switch is idempotent: if `Agg` is already active it is a no-op.
 | `SaveToPng(int dpi = 150)` | Renders to PNG and returns the raw bytes. |
 | `SaveToSvg()` | Renders to SVG and returns the raw bytes. |
 | `SaveToPdf()` | Renders to PDF and returns the raw bytes (72 dpi). |
-| `SaveToBytes(string format, int dpi)` | Generic render: `"png"`, `"svg"`, `"pdf"`, etc. All save methods trim surrounding whitespace (`bbox_inches='tight'`), so a PNG is usually smaller than width × height × dpi pixels. |
+| `SaveToBytes(string format, int dpi)` | Generic render: `"png"`, `"svg"`, `"pdf"`, etc. By default the save methods trim surrounding whitespace (`bbox_inches='tight'`), so a PNG is usually smaller than width × height × dpi pixels. |
 | `SaveToBytes(string format, SaveOptions options)` | Render with `SaveOptions`: `Dpi`, `Transparent`, `FaceColor`, and `TightBoundingBox` (set `false` for exactly width × height × dpi pixels). |
 | `SaveTo(Stream, format, options?)` / `SaveToAsync(...)` | Render and write to a stream, such as an HTTP response body. The stream is left open. |
 | `SupTitle(string)` | A title over the whole figure (`fig.suptitle`). |

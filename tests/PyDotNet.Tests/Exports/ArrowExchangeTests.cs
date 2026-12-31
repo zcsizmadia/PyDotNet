@@ -9,8 +9,8 @@ using TUnit.Core.Exceptions;
 
 namespace PyDotNet.Tests.Exports;
 
-/// <summary><see cref="PyArrowBridge"/>: Apache.Arrow data in the embedding direction (#203).</summary>
-public sealed class ArrowBridgeTests
+/// <summary><see cref="ArrowExchange"/>: Apache.Arrow data in the embedding direction (#203).</summary>
+public sealed class ArrowExchangeTests
 {
     private static async Task<PyInterpreter> PyArrowInterpreterAsync()
     {
@@ -37,7 +37,7 @@ public sealed class ArrowBridgeTests
         using var address = interp.Evaluate("lambda t: t.column(0).chunk(0).buffers()[1].address");
         using var expectedAddress = address.Call(table);
 
-        using var stream = PyArrowBridge.ImportStream(table);
+        using var stream = ArrowExchange.ImportStream(table);
         var batches = new List<RecordBatch>();
         while (await stream.ReadNextRecordBatchAsync() is { } batch)
         {
@@ -65,15 +65,15 @@ public sealed class ArrowBridgeTests
         using var interp = await PyArrowInterpreterAsync();
         using var batch = interp.Evaluate("__import__('pyarrow').record_batch({'n': [1, 2, 3]})");
 
-        using var imported = PyArrowBridge.ImportRecordBatch(batch);
+        using var imported = ArrowExchange.ImportRecordBatch(batch);
         await Assert.That(imported.Length).IsEqualTo(3);
         await Assert.That(((Int64Array)imported.Column("n")).Sum(v => v ?? 0)).IsEqualTo(6L);
 
         using var number = interp.Evaluate("42");
-        var ex = await Assert.That(() => PyArrowBridge.ImportRecordBatch(number)).Throws<ArgumentException>();
+        var ex = await Assert.That(() => ArrowExchange.ImportRecordBatch(number)).Throws<ArgumentException>();
         await Assert.That(ex!.Message).Contains("__arrow_c_array__");
 
-        var streamEx = await Assert.That(() => PyArrowBridge.ImportStream(number)).Throws<ArgumentException>();
+        var streamEx = await Assert.That(() => ArrowExchange.ImportStream(number)).Throws<ArgumentException>();
         await Assert.That(streamEx!.ParamName).IsEqualTo("value");
     }
 
@@ -86,7 +86,7 @@ public sealed class ArrowBridgeTests
             .Append("s", nullable: false, column => column.String(values => values.Append("a").Append("b").Append("c")))
             .Build();
 
-        using var exported = PyArrowBridge.Export(batch);
+        using var exported = ArrowExchange.Export(batch);
         using var toTable = interp.Evaluate("lambda s: __import__('pyarrow').table(s).to_pydict()");
         using var dict = toTable.Call(exported);
         using var repr = interp.Evaluate("repr");
@@ -108,11 +108,11 @@ public sealed class ArrowBridgeTests
             .Select(i => new RecordBatch(schema, [new DoubleArray.Builder().AppendRange([i, i + 0.5]).Build()], 2))
             .ToList();
 
-        using var exported = PyArrowBridge.Export(new ListStream(schema, batches));
+        using var exported = ArrowExchange.Export(new ListStream(schema, batches));
         using var toTable = interp.Evaluate("lambda s: __import__('pyarrow').table(s)");
         using var table = toTable.Call(exported);
 
-        using var stream = PyArrowBridge.ImportStream(table);
+        using var stream = ArrowExchange.ImportStream(table);
         var values = new List<double>();
         while (await stream.ReadNextRecordBatchAsync() is { } batch)
         {

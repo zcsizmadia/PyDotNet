@@ -10,11 +10,12 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 serialisation — just raw function calls across the language boundary with full GIL
 awareness and optional zero-copy memory sharing.
 
-> **Which way round?** .NET is the host: your application is a .NET process that
-> starts and owns a CPython interpreter. Calls and data flow in both directions
-> across that boundary, but the process is always .NET. Starting the CLR *from* a
-> Python process — which [`pythonnet`](https://github.com/pythonnet/pythonnet) also
-> supports — is tracked in [#105](https://github.com/zcsizmadia/PyDotNet/issues/105).
+> **Which way round?** Mostly, .NET is the host: your application is a .NET process
+> that starts and owns a CPython interpreter, and calls and data flow both ways across
+> that boundary. The other way round, a Python process can load .NET and call C#
+> classes you export at build time: `pip install pydotnet-host`, then `import pydotnet`
+> (see [Exporting C# classes to Python](guides/exports.md)). To load arbitrary assemblies
+> from Python, use [`pythonnet`](https://github.com/pythonnet/pythonnet).
 
 ```csharp
 PyRuntime.Initialize();
@@ -36,7 +37,9 @@ Console.WriteLine(result.As<double>());   // 12
 | **[Exception handling](../docs/exceptions.md)** | Catching Python errors by type, and following their causes |
 | **[Callbacks](../docs/callbacks.md)** | Passing .NET methods to Python as callables |
 | **[Hosting and dependency injection](../docs/hosting.md)** | AddPyDotNet, configuration binding, and the health check |
+| **[Exporting C# classes to Python](../docs/exports.md)** | The other direction: a Python process calling C# you export (`pip install pydotnet-host`) |
 | **[Performance](../docs/performance.md)** | Benchmarks, and where the zero-copy paths apply |
+| **[NativeAOT and trimming](../docs/native-aot.md)** | Publishing with `PublishAot`, and the conversions generated at build time |
 | **[Observability](../docs/observability.md)** | OpenTelemetry traces and metrics |
 
 ## Plugin packages
@@ -49,6 +52,7 @@ Typed, idiomatic C# wrappers for popular Python libraries, built on the core run
 | `PyDotNet.DataFrames` | [Pandas and Polars](../docs/dataframes.md) |
 | `PyDotNet.Torch` | [PyTorch](../docs/torch.md) |
 | `PyDotNet.Matplotlib` | [Matplotlib](../docs/matplotlib.md) |
+| `PyDotNet.Arrow` | [Apache Arrow](../docs/arrow.md) |
 | `PyDotNet.Extensions.Hosting` | [Hosting and dependency injection](../docs/hosting.md) |
 
 ## Supported versions
