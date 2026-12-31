@@ -23,6 +23,7 @@ import os
 import platform
 import shutil
 import sys
+import sysconfig
 import threading
 import typing as _typing
 
@@ -89,7 +90,17 @@ def _hresult(rc):
 
 
 def _architecture():
-    """The .NET name of this process's architecture: x64, x86, arm64 or arm."""
+    """The .NET name of this process's architecture: x64, x86, arm64 or arm.
+
+    The process's, not the machine's: x64 Python emulated on ARM64 needs an x64 .NET. On
+    Windows, platform.machine() asks WMI from Python 3.12 on and gets the native CPU even in
+    an emulated process, so the interpreter's own platform tag decides there. Elsewhere
+    uname reports the process's architecture (x86_64 under Rosetta), and the pointer size
+    tells a 32-bit process on a 64-bit kernel.
+    """
+    if _IS_WINDOWS:
+        tag = sysconfig.get_platform().lower()
+        return {"win-arm64": "arm64", "win32": "x86"}.get(tag, "x64")
     machine = platform.machine().lower()
     if machine in ("arm64", "aarch64", "armv8l"):
         return "arm64" if ctypes.sizeof(ctypes.c_void_p) == 8 else "arm"
@@ -99,15 +110,17 @@ def _architecture():
 
 
 def _dotnet_roots():
-    """Where .NET may be installed, in the order the dotnet host itself looks."""
+    """Where .NET may be installed, in the order the dotnet host itself looks.
+
+    The environment, then the registered install location, then the default one. `dotnet`
+    on PATH, which the host itself never consults, comes before the default only as a last
+    resort for installs nothing registered (dotnet-install.sh into ~/.dotnet, say); on a
+    machine with both architectures, PATH holds the native one.
+    """
     arch = _architecture()
     for name in (f"DOTNET_ROOT_{arch.upper()}", "DOTNET_ROOT"):
         if os.environ.get(name):
             yield os.environ[name]
-
-    dotnet = shutil.which("dotnet")
-    if dotnet:
-        yield os.path.dirname(os.path.realpath(dotnet))
 
     if _IS_WINDOWS:
         try:
@@ -117,22 +130,31 @@ def _dotnet_roots():
                 yield winreg.QueryValueEx(handle, "InstallLocation")[0]
         except OSError:
             pass
+    else:
+        for name in (f"install_location_{arch}", "install_location"):
+            try:
+                with open(os.path.join("/etc/dotnet", name), encoding="utf-8") as handle:
+                    location = handle.readline().strip()
+                if location:
+                    yield location
+            except OSError:
+                pass
+
+    dotnet = shutil.which("dotnet")
+    if dotnet:
+        yield os.path.dirname(os.path.realpath(dotnet))
+
+    # The default locations. An x64 .NET on an ARM64 machine installs into an x64
+    # subfolder of the native one; it exists only there, so it is simply tried first.
+    if _IS_WINDOWS:
         program_files = os.environ.get("ProgramFiles(x86)" if arch == "x86" else "ProgramFiles", r"C:\Program Files")
+        if arch == "x64":
+            yield os.path.join(program_files, "dotnet", "x64")
         yield os.path.join(program_files, "dotnet")
-        return
-
-    for name in (f"install_location_{arch}", "install_location"):
-        try:
-            with open(os.path.join("/etc/dotnet", name), encoding="utf-8") as handle:
-                location = handle.readline().strip()
-            if location:
-                yield location
-        except OSError:
-            pass
-
-    if sys.platform == "darwin":
-        native = "arm64" if platform.machine().lower() == "arm64" else "x64"
-        yield "/usr/local/share/dotnet" if arch == native else f"/usr/local/share/dotnet/{arch}"
+    elif sys.platform == "darwin":
+        if arch == "x64":
+            yield "/usr/local/share/dotnet/x64"
+        yield "/usr/local/share/dotnet"
     else:
         yield "/usr/share/dotnet"
         yield "/usr/lib/dotnet"
@@ -150,12 +172,16 @@ def _version_key(name):
     return (numbers, not prerelease, prerelease)
 
 
-def _locate_hostfxr():
-    """The newest hostfxr in the first .NET installation that has one."""
-    searched = []
+def _hostfxr_candidates(searched):
+    """Each .NET installation's newest hostfxr, in search order. Appends each root to searched."""
+    seen = set()
     for root in _dotnet_roots():
-        fxr = os.path.join(root, "host", "fxr")
+        normalized = os.path.normcase(os.path.abspath(root))
+        if normalized in seen:
+            continue
+        seen.add(normalized)
         searched.append(root)
+        fxr = os.path.join(root, "host", "fxr")
         try:
             names = os.listdir(fxr)
         except OSError:
@@ -165,10 +191,23 @@ def _locate_hostfxr():
         for _, name in reversed(versions):
             path = os.path.join(fxr, name, _HOSTFXR)
             if os.path.isfile(path):
-                return path
+                yield path
+                break
+
+
+def _load_hostfxr():
+    """Loads the first hostfxr that loads: one built for another architecture doesn't."""
+    searched, failures = [], []
+    for path in _hostfxr_candidates(searched):
+        try:
+            return ctypes.CDLL(path)
+        except OSError as error:
+            failures.append(f"{path}: {error}")
+    detail = "; could not load: " + "; ".join(failures) if failures else ""
     raise ImportError(
-        "pydotnet: no .NET runtime found. Install .NET 10 or later from https://dot.net, or set "
-        "DOTNET_ROOT to where it is installed. Searched: " + ", ".join(searched))
+        f"pydotnet: no .NET runtime for {_architecture()} found. Install .NET 10 or later from "
+        "https://dot.net, or set DOTNET_ROOT to where it is installed. Searched: "
+        + ", ".join(searched) + detail)
 
 
 class _Runtime:
@@ -183,7 +222,7 @@ class _Runtime:
                     f"pydotnet: {path} not found. Reinstall pydotnet, or build "
                     "src/PyDotNet.Embedding and set PYDOTNET_EMBEDDING_DIR to its output directory.")
 
-        hostfxr = ctypes.CDLL(_locate_hostfxr())
+        hostfxr = _load_hostfxr()
 
         initialize = hostfxr.hostfxr_initialize_for_runtime_config
         initialize.restype = ctypes.c_int32

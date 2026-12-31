@@ -45,9 +45,10 @@ pip install dist/pydotnet_host-*-py3-none-any.whl
 ```
 
 The wheel carries PyDotNet's managed files, built for .NET 10 and set to run on the newest
-.NET installed. It finds .NET where the `dotnet` host itself looks: `DOTNET_ROOT`, the
-`dotnet` command on `PATH`, the registered install location, then the default folder. Set
-`DOTNET_ROOT` if .NET is somewhere else.
+.NET installed. It finds a .NET for the interpreter's own architecture where the `dotnet`
+host itself looks: `DOTNET_ROOT_<ARCH>` and `DOTNET_ROOT`, the registered install location,
+then the default folder (with the `dotnet` command on `PATH` tried just before it). So x64
+Python on an ARM64 machine uses the x64 .NET. Set `DOTNET_ROOT` if .NET is somewhere else.
 
 ## How it binds to this interpreter
 

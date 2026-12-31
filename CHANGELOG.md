@@ -23,9 +23,11 @@ previously published version, and the build fails on an unintended breaking API 
   publishes it to PyPI through trusted publishing and attaches it to the GitHub release.
   `python/build_wheel.py` builds the `py3-none-any`
   wheel, carrying the loader and PyDotNet's managed files, built for .NET 10 and set to roll
-  forward to the newest .NET installed. The loader now finds `hostfxr` itself, where the
-  `dotnet` host looks (`DOTNET_ROOT`, `dotnet` on `PATH`, the registered install location,
-  the default folder), so no native file ships. CI installs the wheel into a venv and runs the
+  forward to the newest .NET installed. The loader now finds `hostfxr` itself, for the
+  interpreter's own architecture (x64 Python emulated on ARM64 gets the x64 .NET), where the
+  `dotnet` host looks (`DOTNET_ROOT`, the registered install location, the default folder,
+  with `dotnet` on `PATH` as a fallback), and tries the next installation if one won't load,
+  so no native file ships. CI installs the wheel into a venv and runs the
   hosted and export tests against it on every OS.
   ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105))
 - **Exports: DLPack tensors.** Exported methods take `DLPackTensor` parameters from any
