@@ -131,9 +131,8 @@ public sealed class ConversionGenerator : IIncrementalGenerator
             _ => default,
         };
 
-        foreach (var argument in arguments)
+        foreach (var info in arguments.Select(argument => model.GetTypeInfo(argument.Expression, cancellation)))
         {
-            var info = model.GetTypeInfo(argument.Expression, cancellation);
             AddDelegate(info.Type, compilation, registrations);
             if (!SymbolEqualityComparer.Default.Equals(info.Type, info.ConvertedType))
             {
@@ -148,13 +147,14 @@ public sealed class ConversionGenerator : IIncrementalGenerator
     private static string FromAttributes(Compilation compilation)
     {
         var registrations = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var attribute in compilation.Assembly.GetAttributes())
+        var types = compilation.Assembly.GetAttributes()
+            .Where(attribute => attribute.AttributeClass?.ToDisplayString() == ConversionAttribute &&
+                                attribute.ConstructorArguments.Length == 1)
+            .Select(attribute => attribute.ConstructorArguments[0].Value)
+            .OfType<ITypeSymbol>();
+        foreach (var type in types)
         {
-            if (attribute.AttributeClass?.ToDisplayString() == ConversionAttribute &&
-                attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is ITypeSymbol type)
-            {
-                AddTarget(type, compilation, registrations, 0);
-            }
+            AddTarget(type, compilation, registrations, 0);
         }
 
         return string.Join("\n", registrations);
