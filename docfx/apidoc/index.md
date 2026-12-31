@@ -9,8 +9,10 @@ documentation — the build enforces it, so nothing here is an empty stub.
 |---|---|
 | `PyDotNet.Runtime` | `PyRuntime`, `PyInterpreter`, `PyRuntimeOptions`, `PyIsolationOptions` — lifecycle and configuration |
 | `PyDotNet.Types` | `PyObject`, `PyModule`, `PyBuffer`, `PyMemoryView`, `PyTensor`, the typed collections and the async primitives |
-| `PyDotNet.Marshaling` | Conversion between .NET and Python values |
-| `PyDotNet.Async` | The `asyncio` bridge |
+| `PyDotNet` | `PyConversionAttribute` — names types whose conversions NativeAOT needs generated |
+| `PyDotNet.Iterators` | `PyIterator` — iterating Python iterables and async iterables from .NET |
+| `PyDotNet.DataFrames` | `ArrowExport`, `ArrowInterface`, `PyArrowBridge` — the Arrow C interfaces, in core (not the `PyDotNet.DataFrames` package) |
+| `PyDotNet.Exports` | `[PyExport]`, `[PyModule]`, `[PyName]`, `[PyIgnore]` and `PyHandle` — exporting C# classes to a Python process |
 | `PyDotNet.Exceptions` | `PythonException` and the typed subclasses it is caught by, `PyRuntimeException`, `PyInteropException` |
 | `PyDotNet.Native` | `PythonLibraryLocator` and the interop surface |
 
@@ -19,9 +21,10 @@ documentation — the build enforces it, so nothing here is an empty stub.
 | Namespace | Package |
 |---|---|
 | `PyDotNet.NumPy` | `PyDotNet.NumPy` |
-| `PyDotNet.DataFrames` | `PyDotNet.DataFrames` |
+| `PyDotNet.DataFrames` | `PyDotNet.DataFrames` (pandas and Polars; core's Arrow types share the namespace) |
 | `PyDotNet.Torch` | `PyDotNet.Torch` |
 | `PyDotNet.Matplotlib` | `PyDotNet.Matplotlib` |
+| `PyDotNet.Arrow` | `PyDotNet.Arrow` |
 | `PyDotNet.Extensions.Hosting` | `PyDotNet.Extensions.Hosting` |
 
 ## Starting points

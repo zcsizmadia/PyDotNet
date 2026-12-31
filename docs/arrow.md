@@ -51,9 +51,9 @@ Without this package, PyDotNet reports warning PYX013 for every exported member 
 
 See [Exporting C# classes to Python](exports.md#arrow-tables) for the full rules: lifetime, results, and what is refused.
 
-## Embedding: `PyArrowBridge`
+## Embedding: `ArrowExchange`
 
-.NET code that embeds Python can use the same exchange directly, without exporting a method. `PyArrowBridge` reads any Python object with `__arrow_c_stream__` as Apache.Arrow data, and hands Apache.Arrow data to any Python Arrow consumer, without copying either way:
+.NET code that embeds Python can use the same exchange directly, without exporting a method. `ArrowExchange` reads any Python object with `__arrow_c_stream__` as Apache.Arrow data, and hands Apache.Arrow data to any Python Arrow consumer, without copying either way:
 
 | Call | Does |
 |---|---|
@@ -68,7 +68,7 @@ using var interp = PyRuntime.CreateInterpreter();
 using var pl = PolarsModule.Import(interp);
 using var df = pl.ReadParquet("trades.parquet");
 
-using (var stream = PyArrowBridge.ImportStream(df.AsPyObject()))
+using (var stream = ArrowExchange.ImportStream(df.AsPyObject()))
 {
     while (await stream.ReadNextRecordBatchAsync() is { } batch)
     {
@@ -77,7 +77,7 @@ using (var stream = PyArrowBridge.ImportStream(df.AsPyObject()))
 }
 
 RecordBatch summary = Summarize();                     // built with Apache.Arrow
-using var exported = PyArrowBridge.Export(summary);    // Python owns summary now
+using var exported = ArrowExchange.Export(summary);    // Python owns summary now
 using var back = pl.FromArrow(exported);
 ```
 

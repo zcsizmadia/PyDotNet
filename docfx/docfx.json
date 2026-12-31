@@ -11,6 +11,7 @@
             "PyDotNet.DataFrames/PyDotNet.DataFrames.csproj",
             "PyDotNet.Torch/PyDotNet.Torch.csproj",
             "PyDotNet.Matplotlib/PyDotNet.Matplotlib.csproj",
+            "PyDotNet.Arrow/PyDotNet.Arrow.csproj",
             "PyDotNet.Extensions.Hosting/PyDotNet.Extensions.Hosting.csproj"
           ]
         }

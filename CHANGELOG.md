@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to PyDotNet and its plugin packages. All six packages version together.
+Notable changes to PyDotNet and its plugin packages. All seven packages version together.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Since v1.2.0
@@ -48,7 +48,7 @@ previously published version, and the build fails on an unintended breaking API 
 - **Torch: `TorchBatcher`.** Collects single-example `InferAsync` requests from concurrent callers
   into batches, up to a size or a delay, runs each batch in one forward pass, and hands each
   caller its row. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
-- **Arrow: `PyArrowBridge` for embedding.** Reads any Python object with `__arrow_c_stream__`
+- **Arrow: `ArrowExchange` for embedding.** Reads any Python object with `__arrow_c_stream__`
   (pyarrow, Polars, pandas) as an Apache.Arrow `IArrowArrayStream` or `RecordBatch`, and hands
   Apache.Arrow data back to Python, without copying. `DataFrame.AsPyObject()` connects it to
   PyDotNet.DataFrames. ([#203](https://github.com/zcsizmadia/PyDotNet/issues/203))
@@ -121,7 +121,7 @@ previously published version, and the build fails on an unintended breaking API 
   `ToArray<T>`, so complex results such as `Linalg.Eig` can be read. `NdArray.Sum<T>()` returns
   the sum as `T`, exact for int64 sums past 2^53. ([#208](https://github.com/zcsizmadia/PyDotNet/issues/208))
 
-- **Half and BFloat16.** `TensorDataType.BFloat16` (`torch.bfloat16`, recognised from torch
+- **Torch: BFloat16 and Half.** `TensorDataType.BFloat16` (`torch.bfloat16`, recognised from torch
   and DLPack, usable in `ToDtype` and the factories), and `System.Half` in
   `PyTorchTensor.FromArray`, `ToArray` and `Item` for float16 tensors. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
 - **Matplotlib: Pcolormesh and Contour.** `Axes.Pcolormesh` (optionally at x/y coordinates)
@@ -178,10 +178,13 @@ previously published version, and the build fails on an unintended breaking API 
   HeatmapOptions)` takes `VMin`/`VMax`, `Interpolation` and `Origin` and returns an
   `AxesImage`, which `Figure.Colorbar` takes; `Axes.Plot(DateTime[], double[])` plots a
   time series and `SetXDateFormat` labels it. ([#209](https://github.com/zcsizmadia/PyDotNet/issues/209))
-- **Torch: dtype conversion, comparisons and indexing.** `PyTorchTensor.ToDtype` and
-  `Half`; `Greater`, `GreaterOrEqual`, `Less`, `LessOrEqual`, `Equal` and `NotEqual`;
+- **Torch: dtype conversion, comparisons and indexing.** `PyTorchTensor.ToDtype`;
+  `Greater`, `GreaterOrEqual`, `Less`, `LessOrEqual`, `Equal` and `NotEqual`;
   `Narrow`, `Select`, `IndexSelect`, `Gather`, `MaskedSelect`, `TopK` and
   `PyTorchTensor.Where`; and `Arange` overloads for integers. ([#201](https://github.com/zcsizmadia/PyDotNet/issues/201))
+- **Torch: C# operators.** `PyTorchTensor` has `+ - * /` (tensor or scalar on either side)
+  and unary `-`, and `Add`, `Subtract`, `Multiply` and `Divide` take a scalar.
+  ([#194](https://github.com/zcsizmadia/PyDotNet/issues/194))
 
 - **Hosting: required packages, preloaded modules, and option validation at startup.**
   `RequiredPackages` (such as `numpy>=2,<3`) are checked through `importlib.metadata` and
@@ -310,7 +313,7 @@ previously published version, and the build fails on an unintended breaking API 
   changed it in between.
 - **DataFrames: a cancelled `LazyFrame.CollectAsync` leaked its result.** The query can't be
   stopped once running; the frame it collects after the caller gave up is now disposed.
-- **Doc samples:** the `PyDotNet.Arrow.PyArrowBridge` remarks disposed `df.AsPyObject()`, a
+- **Doc samples:** the `PyDotNet.Arrow.ArrowExchange` remarks disposed `df.AsPyObject()`, a
   reference borrowed from the frame; the `TorchBatcher` remarks passed a shape as separate
   arguments to `FromArray`.
 - **`DLPackTensor.From` leaked the capsule it imported from.** The `dltensor` capsule was

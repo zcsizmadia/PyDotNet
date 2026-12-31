@@ -1,12 +1,42 @@
-# Exporting C# classes to Python (preview)
+# Exporting C# classes to Python
 
 The rest of PyDotNet calls Python from .NET. This page covers the other direction: a
-Python process loading .NET and calling C# classes you have marked for it. It is part of
-reverse hosting ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105)), and this
-step is [#175](https://github.com/zcsizmadia/PyDotNet/issues/175). The Python side is the
-`pydotnet` wheel, which needs .NET 10 or later installed. It is not on PyPI yet: see
-[python/README.md](https://github.com/zcsizmadia/PyDotNet/blob/main/python/README.md) for
-building and installing it.
+Python process loading .NET and calling C# classes you have marked for it (reverse hosting,
+[#105](https://github.com/zcsizmadia/PyDotNet/issues/105)). The Python side is the
+`pydotnet-host` package, imported as `pydotnet`:
+
+```bash
+pip install pydotnet-host
+```
+
+It is a `py3-none-any` wheel, published to PyPI and attached to each GitHub release, and
+needs .NET 10 or later installed. See
+[python/README.md](https://github.com/zcsizmadia/PyDotNet/blob/main/python/README.md) for how
+it finds .NET and binds to the interpreter.
+
+## What this is not
+
+Reverse hosting exports the C# you name at build time, and nothing else. "Use any .NET from
+Python" is three different problems, and this is only the first:
+
+| | What it means | Supported |
+|---|---|---|
+| **L1: explicit export** | Types named at build time, yours (`[PyExport]`) or a dependency's (`[assembly: PyExport(typeof(T))]`) | Yes: this page |
+| **L2: assembly load** | `clr.AddReference` on an assembly found at run time, with reflection over whatever it holds | No |
+| **L3: full parity** | L2 plus namespace imports, open generics, and subclassing .NET types from Python | No |
+
+Because the set of types is closed at build time, the generator can give them a designed
+Python API (snake_case, keyword arguments, docstrings, `.pyi` stubs) and the path stays
+NativeAOT-compatible. If you need L2 or L3, use
+[`pythonnet`](https://github.com/pythonnet/pythonnet), which has done them well for years.
+
+The runtime a Python process loads is `PyDotNet` alone. That includes the core
+`PyDotNet.DataFrames` *namespace* (`ArrowExport`, `ArrowInterface`, `PyArrowBridge`), which
+ships inside the `PyDotNet` package, but not the `PyDotNet.DataFrames` *package* (the pandas
+and Polars wrappers), nor PyDotNet.Extensions.Hosting or the other plugins; a build check
+keeps it that way. Packages an exported library references itself load from its own folder
+(see [Libraries with NuGet dependencies](#libraries-with-nuget-dependencies)); for Arrow data
+in exported methods, that is PyDotNet.Arrow (see [Arrow tables](#arrow-tables)).
 
 ## Marking a class
 

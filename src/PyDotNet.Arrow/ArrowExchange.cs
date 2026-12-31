@@ -27,17 +27,17 @@ namespace PyDotNet.Arrow;
 /// </para>
 /// <code>
 /// var table = df.AsPyObject();   // a Polars frame; borrowed from df, so not disposed here
-/// using IArrowArrayStream stream = PyArrowBridge.ImportStream(table);
+/// using IArrowArrayStream stream = ArrowExchange.ImportStream(table);
 /// while (await stream.ReadNextRecordBatchAsync() is { } batch)
 /// {
 ///     using (batch) { /* Apache.Arrow's full type system: nulls, dates, nesting */ }
 /// }
 ///
-/// using var back = PyArrowBridge.Export(myRecordBatch);   // Python owns myRecordBatch now
+/// using var back = ArrowExchange.Export(myRecordBatch);   // Python owns myRecordBatch now
 /// using var frame = polars.FromArrow(back);
 /// </code>
 /// </remarks>
-public static class PyArrowBridge
+public static class ArrowExchange
 {
     /// <summary>
     /// Reads <paramref name="value"/>'s Arrow stream (<c>__arrow_c_stream__</c>) as an

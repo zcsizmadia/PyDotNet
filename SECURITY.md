@@ -6,8 +6,8 @@ Security fixes land on the latest released minor version. Older versions are not
 
 | Version | Supported |
 |---|---|
-| 1.2.x | Yes |
-| 1.1.x and earlier | No — upgrade to 1.2.x |
+| 2.0.x | Yes |
+| 1.x | No — upgrade to 2.0.x |
 
 ## Reporting a vulnerability
 

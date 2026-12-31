@@ -6,11 +6,13 @@ A modern, high-performance, async-aware, zero-copy interop runtime for hosting P
 
 PyDotNet embeds CPython directly inside your .NET process. No subprocess, no sockets, no serialisation — just raw function calls across the language boundary with full GIL awareness and optional zero-copy memory sharing.
 
-> **Which way round?** .NET is the host: your application is a .NET process that starts
-> and owns a CPython interpreter. Calls and data flow in both directions across that
-> boundary, but the process is always .NET. Starting the CLR *from* a Python process —
-> which [`pythonnet`](https://github.com/pythonnet/pythonnet) also supports — is tracked
-> in [#105](https://github.com/zcsizmadia/PyDotNet/issues/105).
+> **Which way round?** Mostly, .NET is the host: your application is a .NET process that
+> starts and owns a CPython interpreter, and calls and data flow both ways across that
+> boundary. The other way round, a Python process can load .NET and call C# classes you
+> export at build time: `pip install pydotnet-host`, then `import pydotnet` (see
+> [Exporting C# classes to Python](docs/exports.md)). That is deliberately only classes named
+> at build time; to load arbitrary assemblies from Python, use
+> [`pythonnet`](https://github.com/pythonnet/pythonnet).
 
 > **Plugin packages** — typed, idiomatic C# wrappers for popular Python libraries ship as separate NuGet packages built on top of PyDotNet core:
 > [`PyDotNet.NumPy`](docs/numpy.md) · [`PyDotNet.DataFrames`](docs/dataframes.md) · [`PyDotNet.Torch`](docs/torch.md) · [`PyDotNet.Matplotlib`](docs/matplotlib.md) · [`PyDotNet.Arrow`](docs/arrow.md) · [`PyDotNet.Extensions.Hosting`](docs/hosting.md) · `PyDotNet.LangChain` _(planned)_
@@ -20,7 +22,7 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 [![NuGet](https://img.shields.io/nuget/v/PyDotNet.svg)](https://www.nuget.org/packages/PyDotNet)
 [![API docs](https://img.shields.io/badge/API_docs-zcsizmadia.github.io-2A6DB0)](https://zcsizmadia.github.io/PyDotNet/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![.NET: 8 | 10 | 11](https://img.shields.io/badge/.NET-8%20%7C%2010%20%7C%2011-purple)
+![.NET: 10 | 11](https://img.shields.io/badge/.NET-10%20%7C%2011-purple)
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue)
 
 ---
@@ -106,6 +108,7 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 | **Hosting integration** | `services.AddPyDotNet()` handles startup, graceful drain, configuration binding, and an injectable `PyInterpreter` |
 | **Multi-targeting** | Targets .NET 10 and .NET 11 from a single NuGet package |
 | **NativeAOT** | AOT-compatible and trimmable: a source generator writes the list, array, tuple and callback conversions ahead of time — see [NativeAOT and trimming](docs/native-aot.md) |
+| **Python calls C#** | The other direction: mark classes `[PyExport]`, then `pip install pydotnet-host` and `pydotnet.load("Calc.dll")` from Python — snake_case API, `.pyi` stubs, buffers as `Span<T>`, DLPack, Arrow and `asyncio` — see [Exporting C# classes to Python](docs/exports.md) |
 
 ---
 
@@ -142,7 +145,7 @@ PyDotNet embeds CPython directly inside your .NET process. No subprocess, no soc
 
 | Component | Minimum version |
 |---|---|
-| .NET SDK | 8.0 |
+| .NET | 10.0 runtime to run; SDK 11.0 to build from source |
 | Python | 3.11 — 3.15 (CPython, standard GIL or free-threaded builds) |
 | OS | Windows x64/ARM64, Linux x64/ARM64, macOS (x64 / Apple Silicon) |
 
@@ -1627,10 +1630,10 @@ Each plugin wraps a focused subset of the underlying Python library's API. The t
 
 | Plugin | Wrapped | Python total (approx.) | What's covered | Notable gaps |
 |--------|---------|------------------------|----------------|--------------|
-| **PyDotNet.NumPy** | ~85 | ~600 | Shape/dtype metadata; zero-copy `Memory<T>` import and `Span<T>` access; `reshape`, `transpose`, `flatten`, `squeeze`, `copy`, `astype`, `clip`, `round`, `fill`, `dot`, `matmul`; reductions (`sum`, `mean`, `std`, `var`, `min`, `max`) with axis and async overloads; `argmin`/`argmax`, `sort`/`argsort`, `cumsum`/`cumprod`; element-wise math (`abs`, `sqrt`, `square`, `exp`, `log`, `log2`, `log10`, `power`); `where`; C# arithmetic operators; array builders (`zeros`, `ones`, `arange`, `linspace`, `eye`, `full`); `stack`, `concatenate`, `expand_dims`, `broadcast_to`, `pad`, `tile`, `unique`; legacy `random` | Comparisons and boolean masks, indexing and slicing, `random.Generator`, `linalg.*`, `fft.*`, save/load |
-| **PyDotNet.DataFrames** | ~60 | ~500 (Pandas) / ~300 (Polars) | Construction from .NET dictionaries; CSV/Parquet/JSON read and write; column listing; row count; column indexing; `Select`, `Drop`, `Rename`, `FillNull`, `Head`/`Tail`, `Describe`; row selection (`Query`, mask `Filter`, `Series` comparisons); `GroupBy` with multi-key aggregation; `Join` with a join-type enum, `CrossJoin`; multi-column `Sort` with per-column direction; zero-copy Arrow batch reading (numeric, temporal and string columns, including Polars string views) and .NET → Python columnar export (`ArrowExport.FromColumns`); `PyArrowTable` over `pyarrow.Table` with Parquet/IPC read and write and conversion to either frame library; typed element extraction from `Series` | Nulls in the zero-copy Arrow path, dates and categoricals as .NET types, Polars `LazyFrame`, apply/map, pivot and reshape, window/rolling functions, multi-index operations |
-| **PyDotNet.Torch** | ~55 | ~700 | Autograd (`requires_grad`, `grad`, `backward`, `detach`); device movement (`to`, `cpu`, `cuda`); arithmetic as methods (`Add`, `Subtract`, `Multiply`, `Divide`, `MatMul`, `Negate`); shape (`reshape`, `view`, `transpose`, `.T`, `permute`, `flatten`, `squeeze`, `unsqueeze`, `clone`, `contiguous`); reductions (`mean`, `sum`, `max`/`min`, `argmax`/`argmin`, `norm`); element-wise math (`abs`, `exp`, `log`, `sqrt`, `clamp`); activations (`relu`, `sigmoid`, `tanh`, `softmax`); data access (`item`, DLPack, buffer protocol); factories (`zeros`, `ones`, `empty`, `full`, `arange`, `linspace`, `cat`, `stack`, zero-copy `FromArray`) | C# operators, model loading and inference, `inference_mode`/`autocast`, device queries, bfloat16, indexing and slicing, in-place variants |
-| **PyDotNet.Matplotlib** | ~30 | ~500 | Figure creation and subplot grids; line, scatter, bar, histogram, `fill_between`, `errorbar`, `imshow`, box and pie plots, `vlines`; title/xlabel/ylabel; legend; grid; axis limits; linear/log/symlog/logit scales; annotations; twin axes; PNG/SVG/PDF rendering via the headless Agg backend | Color bars, date axes, style sheets, `Stream` output and save options, 3-D plots, animation, custom tickers |
+| **PyDotNet.NumPy** | ~85 | ~600 | Shape/dtype metadata; zero-copy `Memory<T>` import and `Span<T>` access; `reshape`, `transpose`, `flatten`, `squeeze`, `copy`, `astype`, `clip`, `round`, `fill`, `dot`, `matmul`; reductions (`sum`, `mean`, `std`, `var`, `min`, `max`) with axis and async overloads; `argmin`/`argmax`, `sort`/`argsort`, `cumsum`/`cumprod`; element-wise math (`abs`, `sqrt`, `square`, `exp`, `log`, `log2`, `log10`, `power`); `where`; C# arithmetic operators; array builders (`zeros`, `ones`, `arange`, `linspace`, `eye`, `full`); `stack`, `concatenate`, `expand_dims`, `broadcast_to`, `pad`, `tile`, `unique`; legacy `random`; comparisons and boolean masks; `Slice(params Range[])`, `Take`, item get/set; `random.Generator`; a `linalg` subset; `fft`; `.npy`/`.npz` save and load; `Complex` and `Half` arrays | Structured and string dtypes, `ufunc` methods, masked arrays, most of `linalg` |
+| **PyDotNet.DataFrames** | ~60 | ~500 (Pandas) / ~300 (Polars) | Construction from .NET dictionaries; CSV/Parquet/JSON read and write; column listing; row count; column indexing; `Select`, `Drop`, `Rename`, `FillNull`, `Head`/`Tail`, `Describe`; row selection (`Query`, mask `Filter`, `Series` comparisons); `GroupBy` with multi-key aggregation; `Join` with a join-type enum, `CrossJoin`; multi-column `Sort` with per-column direction; zero-copy Arrow batch reading (numeric, temporal and string columns, including Polars string views) and .NET → Python columnar export (`ArrowExport.FromColumns`); `PyArrowTable` over `pyarrow.Table` with Parquet/IPC read and write and conversion to either frame library; typed element extraction from `Series`; nulls, dates, times, durations and categoricals in the Arrow path; `ToRecords<T>()` (generated for `[DataFrameRecord]` types); Polars `LazyFrame` (scans, lazy steps, `Collect`/`CollectAsync`, sinks, SQL); `Pivot`, `Melt`, `Concat`, `Unique`; CSV options, NDJSON and Arrow IPC | apply/map, window/rolling functions, multi-index operations |
+| **PyDotNet.Torch** | ~55 | ~700 | Autograd (`requires_grad`, `grad`, `backward`, `detach`); device movement (`to`, `cpu`, `cuda`); arithmetic as methods (`Add`, `Subtract`, `Multiply`, `Divide`, `MatMul`, `Negate`); shape (`reshape`, `view`, `transpose`, `.T`, `permute`, `flatten`, `squeeze`, `unsqueeze`, `clone`, `contiguous`); reductions (`mean`, `sum`, `max`/`min`, `argmax`/`argmin`, `norm`); element-wise math (`abs`, `exp`, `log`, `sqrt`, `clamp`); activations (`relu`, `sigmoid`, `tanh`, `softmax`); data access (`item`, DLPack, buffer protocol); factories (`zeros`, `ones`, `empty`, `full`, `arange`, `linspace`, `cat`, `stack`, zero-copy `FromArray` and `FromMemory`); C# operators; dtype conversion and comparisons; indexing and `Range` slicing; `Half` and bfloat16; `TorchModel` loading and inference, `TorchScope` (`inference_mode`, `autocast`), `TorchDevice` queries; safetensors; `TorchBatcher` | In-place variants, training loops and optimizers, sparse tensors |
+| **PyDotNet.Matplotlib** | ~30 | ~500 | Figure creation and subplot grids; line, scatter, bar, histogram, `fill_between`, `errorbar`, `imshow`, box and pie plots, `vlines`; title/xlabel/ylabel; legend; grid; axis limits; linear/log/symlog/logit scales; annotations; twin axes; PNG/SVG/PDF rendering via the headless Agg backend; colour bars, heatmap options, `Pcolormesh` and `Contour`; date axes; style sheets; `Stream` output and save options; zero-copy inputs | 3-D plots, animation, custom tickers |
 
 ## Performance and observability
 
@@ -1681,22 +1684,14 @@ See [Hosting and dependency injection](docs/hosting.md) for the full option refe
 
 Items below are planned or under active investigation. Rough priority order — earlier items are closer to being started.
 
-### Zero-copy DataFrame interop
+### Arrow Flight
 
-Half of this already works. `DataFrame.ToArrowBatches()` exports through `__arrow_c_stream__`, and
-`RecordBatch.GetColumn<T>` returns a `ReadOnlySpan<T>` pointing straight into Python-owned memory,
-so Python → .NET columnar reads are zero-copy today. What is missing is the other direction, and a
-typed surface for the Arrow type most Python code actually passes around:
-
-- `PyArrowTable` wrapping `pyarrow.Table` with zero-copy column access via the C Data Interface
-- **Import** — expose .NET columnar data through `__arrow_c_stream__` so pandas, polars and
-  `pyarrow.Table` can each consume it without a copy. `DLPackTensor.Export` is the ownership model
-- Polars `LazyFrame` sink / source so .NET can push and pull data from a Polars pipeline
-- Apache Arrow Flight RPC for large distributed transfers — a network transport with its own
-  dependency and security surface, sharing no design with in-process exchange, so it is a separate
-  decision rather than part of the same piece of work
-
-Tracked in [#94](https://github.com/zcsizmadia/PyDotNet/issues/94).
+In-process Arrow exchange has shipped: zero-copy reads and writes through the Arrow C
+stream interface, `PyArrowTable`, Polars `LazyFrame` sources and sinks, and Arrow data in
+exported methods ([#94](https://github.com/zcsizmadia/PyDotNet/issues/94)). Apache Arrow
+Flight RPC for large distributed transfers is a network transport with its own dependency
+and security surface, sharing no design with in-process exchange, so it is a separate
+decision.
 
 ### Parallel execution
 
@@ -1744,7 +1739,7 @@ their coverage is summarised in [Python API coverage](#python-api-coverage) abov
 |---------|--------|
 | **NumPy** | `NdArray` — shape/dtype awareness, operators, zero-copy via DLPack |
 | **Pandas** | `DataFrame`, `Series` — column indexer, transformation verbs, Arrow export |
-| **Polars** | `DataFrame`, `Series` — same surface; `LazyFrame` plans remain unwrapped ([#94](https://github.com/zcsizmadia/PyDotNet/issues/94)) |
+| **Polars** | `DataFrame`, `Series` — same surface, plus `LazyFrame` |
 | **PyTorch** | `PyTorchTensor` — grad tracking, device movement, DLPack export |
 | **scikit-learn** | Not started — `PyEstimator<TInput, TOutput>` fit/predict/transform |
 
@@ -1782,7 +1777,7 @@ Independent of the items above, and each small enough to land on its own:
 | | |
 |---|---|
 | **Interpreter restart** | `Py_Finalize` is deliberately never called, so a process gets one interpreter configuration for its lifetime. Investigated in [#61](https://github.com/zcsizmadia/PyDotNet/issues/61): finalizing is viable on current CPython, but a C extension cannot be re-imported afterwards (`cannot load module more than once per process`), so a general restart would fail on the first real workload |
-| **DataFrame reshaping** | apply/map, pivot, window and rolling functions, and multi-index operations remain unwrapped |
+| **DataFrame reshaping** | apply/map, window and rolling functions, and multi-index operations remain unwrapped |
 
 Recently completed and no longer listed above: [callbacks](docs/callbacks.md) — .NET
 delegates as Python callables, including
@@ -1792,7 +1787,10 @@ delegates as Python callables, including
 ([DataFrames](docs/dataframes.md)); marshaling for `decimal`, `Guid`, `DateOnly`,
 `TimeOnly` and `BigInteger`; effective-configuration introspection
 (`PyRuntime.EffectiveConfiguration`); `sys.path` precedence (`PySysPathPlacement`); the
-NuGet package icon; and the [changelog](CHANGELOG.md).
+NuGet package icon; the [changelog](CHANGELOG.md); zero-copy DataFrame interop in both
+directions ([#94](https://github.com/zcsizmadia/PyDotNet/issues/94)); the reverse direction,
+[C# classes exported to a Python process](docs/exports.md); and
+[NativeAOT](docs/native-aot.md).
 
 ---
 
