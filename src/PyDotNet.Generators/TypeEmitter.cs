@@ -34,6 +34,7 @@ internal sealed class TypeEmitter(
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     private readonly Dictionary<string, ISymbol> _names = new(StringComparer.Ordinal);
+    private readonly List<ISymbol> _exported = [];
     private readonly StringBuilder _members = new();
     private readonly StringBuilder _wrappers = new();
     private readonly StringBuilder _stubBody = new();
@@ -48,6 +49,12 @@ internal sealed class TypeEmitter(
     internal string Wrappers => _wrappers.ToString();
 
     internal string Stub { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The constructors, methods, properties and fields considered for export, whose
+    /// signatures need conversions registered ahead of time under NativeAOT.
+    /// </summary>
+    internal IReadOnlyList<ISymbol> Exported => _exported;
 
     private string TypeName => type.ToDisplayString(_qualified);
 
@@ -81,6 +88,7 @@ internal sealed class TypeEmitter(
                 continue;
             }
 
+            _exported.Add(member);
             switch (member)
             {
                 case IMethodSymbol { MethodKind: MethodKind.Constructor, IsStatic: false } constructor:

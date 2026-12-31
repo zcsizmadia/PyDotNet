@@ -148,6 +148,44 @@ class CalculatorTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
+class AheadOfTimeConversionTests(unittest.TestCase):
+    """Exported calls with reflection-built conversions switched off, as under NativeAOT.
+
+    The runtime is copied with PyDotNet.Conversion.IsReflectionEnabled set to false in its
+    runtimeconfig.json, so every list, array, tuple and Task<T> conversion the exported
+    signatures need must have been registered by the generator (#105 R1).
+    """
+
+    def test_exported_signatures_convert_without_reflection(self):
+        import json
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="pydotnet-noreflection-") as runtime:
+            shutil.copytree(pydotnet.runtime_directory(), runtime, dirs_exist_ok=True)
+            config_path = os.path.join(runtime, "PyDotNet.Embedding.runtimeconfig.json")
+            with open(config_path, encoding="utf-8") as handle:
+                config = json.load(handle)
+            config["runtimeOptions"].setdefault("configProperties", {})[
+                "PyDotNet.Conversion.IsReflectionEnabled"] = False
+            with open(config_path, "w", encoding="utf-8") as handle:
+                json.dump(config, handle)
+
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", textwrap.dedent(f"""
+                    import sys; sys.path.insert(0, {PACKAGE_ROOT!r})
+                    import asyncio, pydotnet
+                    Calculator = pydotnet.load({LIBRARY!r}).Calculator
+                    print(Calculator.sum([Calculator(1), Calculator(2)]))
+                    async def later():
+                        return await Calculator(3).add_slowly_async(4, 1)
+                    print(asyncio.run(later()))
+                    """)],
+                capture_output=True, text=True, timeout=120,
+                env={**os.environ, "PYDOTNET_EMBEDDING_DIR": runtime, "PYTHONFAULTHANDLER": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["3.0", "7.0"])
+
+
+@unittest.skipUnless(LIBRARY, "PYDOTNET_TEST_LIBRARY is not set")
 class HandleTests(unittest.TestCase):
 
     @classmethod

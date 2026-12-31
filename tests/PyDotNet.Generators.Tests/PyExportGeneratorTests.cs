@@ -23,6 +23,61 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task ExportedSignatures_RegisterTheirConversionsForNativeAot()
+    {
+        // The delegates the export generator emits are invisible to ConversionGenerator, so
+        // it registers what their parameters and awaited results need itself (#105 R1).
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Calculator(List<int> seed)
+            {
+                public IReadOnlyList<(string, double)> Pairs { get; set; } = [];
+                public double Sum(IReadOnlyList<Calculator> others, int[] weights, (int, string) tag) => 0;
+                public Task<double> LaterAsync(double[]? values) => Task.FromResult(0d);
+                public ValueTask<long> CountAsync() => default;
+                public int Plain(int value, string text) => value;
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        const string Api = "global::PyDotNet.Marshaling.PyConversions.";
+        var conversions = result.Conversions!;
+        await Assert.That(conversions).Contains("[global::System.Runtime.CompilerServices.ModuleInitializer]");
+        await Assert.That(conversions).Contains(Api + "RegisterList<int>();");
+        await Assert.That(conversions).Contains(Api + "RegisterList<(string, double)>();");
+        await Assert.That(conversions).Contains(Api + "RegisterTuple<string, double>();");
+        await Assert.That(conversions).Contains(Api + "RegisterList<global::Sample.Calculator>();");
+        await Assert.That(conversions).Contains(Api + "RegisterArray<int>();");
+        await Assert.That(conversions).Contains(Api + "RegisterTuple<int, string>();");
+        await Assert.That(conversions).Contains(Api + "RegisterValue<(int, string)>();");
+        await Assert.That(conversions).Contains(Api + "RegisterArray<double>();");
+        await Assert.That(conversions).Contains(Api + "RegisterTask<double>();");
+        await Assert.That(conversions).Contains(Api + "RegisterValueTask<long>();");
+    }
+
+    [Test]
+    public async Task ExportedSignatures_OfPlainTypes_RegisterNothing()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public sealed class Plain
+            {
+                public int Add(int left, double right, string name) => left;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Source).IsNotNull();
+        await Assert.That(result.Conversions).IsNull();
+    }
+
+    [Test]
     public async Task ExportedClass_GeneratesCodeThatCompiles()
     {
         var result = GeneratorHarness.Run(Usings + """
