@@ -895,6 +895,19 @@ internal sealed class TypeEmitter(
                 arrow = null;
             }
 
+            // So is a DLPack tensor, from NumPy, PyTorch, JAX or any other producer.
+            var dlpack = !isToken && TypeMapping.IsDLPackParameter(parameter.Type);
+            if (dlpack && IsAwaitable(method.ReturnType))
+            {
+                Report(
+                    Diagnostics.UnsupportedMember,
+                    method,
+                    Label(method),
+                    "DLPack parameters on async methods are not supported: they are released when the method returns, before its task completes");
+                ok = false;
+                continue;
+            }
+
             if (arrow is not null && IsAwaitable(method.ReturnType))
             {
                 Report(
@@ -908,6 +921,7 @@ internal sealed class TypeEmitter(
 
             var pythonType = isToken ? null
                 : span is not null ? mapping.SpanStub()
+                : dlpack ? mapping.DLPackStub() + (AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue ? " | None" : string.Empty)
                 : arrow is { } arrowKind ? mapping.ArrowParameterStub(arrowKind) + (AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue ? " | None" : string.Empty)
                 : mapping.Parameter(parameter.Type);
 
@@ -930,7 +944,7 @@ internal sealed class TypeEmitter(
             }
 
             var identifier = Naming.CSharpIdentifier(name);
-            var wrapperType = isHandle ? "object?" : span is not null || arrow is not null ? "global::PyDotNet.Types.PyObject?" : typeName;
+            var wrapperType = isHandle ? "object?" : span is not null || arrow is not null || dlpack ? "global::PyDotNet.Types.PyObject?" : typeName;
             var declaration = wrapperType + " " + identifier;
             if (parameter.HasExplicitDefaultValue)
             {
@@ -962,6 +976,15 @@ internal sealed class TypeEmitter(
                         $"{(imported == ArrowKind.Stream ? "ImportStream" : "ImportRecordBatch")}({identifier}, " +
                         $"{PyExportGenerator.Literal($"{owner} argument '{name}'")}, {(nullable ? "true" : "false")});";
                 argument = data + ".Value" + (nullable ? string.Empty : "!");
+            }
+
+            if (dlpack)
+            {
+                var tensor = "__dlpack_" + name;
+                var nullable = AcceptsNull(parameter.Type) || parameter.HasExplicitDefaultValue;
+                setup = $"using var {tensor} = global::PyDotNet.Exports.PyDLPackArgument.Import({identifier}, " +
+                        $"{PyExportGenerator.Literal($"{owner} argument '{name}'")}, {(nullable ? "true" : "false")});";
+                argument = tensor + (nullable ? string.Empty : "!");
             }
 
             string? stub = null;

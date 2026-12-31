@@ -66,6 +66,7 @@ internal static class TypeConverter
             PyHandle handle => PyExportRuntime.ToHandle(handle.Value),
             PyMemoryResult memory => PyExportRuntime.ToMemoryView(memory),
             PyDeferredResult deferred => deferred.Create(),
+            DLPackArray dlpack => dlpack.ToPython(),
 
             // Before the collection cases: a delegate is not a sequence, but MulticastDelegate
             // would otherwise fall through to the failure below.

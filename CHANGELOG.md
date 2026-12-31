@@ -18,6 +18,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Added
 
+- **Exports: DLPack tensors.** Exported methods take `DLPackTensor` parameters from any
+  DLPack producer (NumPy, PyTorch, JAX) and return `DLPackArray` results that
+  `numpy.from_dlpack` or `torch.from_dlpack` reads, without copying in either direction.
+  ([#105](https://github.com/zcsizmadia/PyDotNet/issues/105))
 - **Torch: `TorchBatcher`.** Collects single-example `InferAsync` requests from concurrent callers
   into batches, up to a size or a delay, runs each batch in one forward pass, and hands each
   caller its row. ([#200](https://github.com/zcsizmadia/PyDotNet/issues/200))
@@ -259,6 +263,10 @@ previously published version, and the build fails on an unintended breaking API 
 
 ### Fixed
 
+- **`DLPackTensor.From` leaked the capsule it imported from.** The `dltensor` capsule was
+  never released, and wasn't renamed `used_dltensor` as the DLPack protocol requires of a
+  consumer. It is now marked used and released, and the producer frees the tensor when the
+  `DLPackTensor` is disposed, as before.
 - **Matplotlib: figures created at the same time could be the same figure.** `Figure()` and
   `Subplots()` went through `plt.subplots`, whose figure numbering isn't thread-safe: two
   threads could get the same number, and so one figure, each adding its axes to it. Figures

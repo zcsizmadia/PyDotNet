@@ -273,15 +273,20 @@ public sealed unsafe class DLPackTensor : IDisposable
                 throw new PyInteropException("PyCapsule_GetPointer returned null for 'dltensor'.");
             }
 
+            // The DLPack protocol: a consumer renames the capsule it took the tensor from, so
+            // the producer's capsule destructor, which runs on the release below, leaves the
+            // tensor to the consumer's deleter call in Dispose. Then the capsule can go.
+            if (NativeMethods.PyCapsule_SetName(capsule, _usedCapsuleNamePin.AddrOfPinnedObject()) != 0)
+            {
+                PythonException.ThrowIfPythonErrorOccurred();
+                throw new PyInteropException("Could not mark the 'dltensor' capsule as used.");
+            }
+
             return new DLPackTensor(managedPtr);
         }
         finally
         {
-            // We must NOT DecRef the capsule here — the DLManagedTensor deleter takes ownership.
-            // The capsule is borrowed by the DLPackTensor until Dispose() calls the deleter.
-            // However, we do need to keep the capsule alive. To do that, we store no reference
-            // to it (the deleter is responsible for cleanup). We do NOT call Py_DecRef here.
-            _ = capsule; // suppress unused-variable warning
+            NativeMethods.Py_DecRef(capsule);
         }
     }
 
@@ -350,6 +355,10 @@ public sealed unsafe class DLPackTensor : IDisposable
     // "dltensor\0" — static, pinned name for PyCapsule_New. CPython keeps a pointer to this.
     private static readonly byte[] _capsuleNameBytes = "dltensor\0"u8.ToArray();
     private static readonly GCHandle _capsuleNamePin = GCHandle.Alloc(_capsuleNameBytes, GCHandleType.Pinned);
+
+    // "used_dltensor\0": the name a consumer gives a capsule it has taken the tensor from.
+    private static readonly byte[] _usedCapsuleNameBytes = "used_dltensor\0"u8.ToArray();
+    private static readonly GCHandle _usedCapsuleNamePin = GCHandle.Alloc(_usedCapsuleNameBytes, GCHandleType.Pinned);
 
     /// <summary>
     /// Pins <paramref name="data"/> and wraps it as a DLPack capsule that Python can

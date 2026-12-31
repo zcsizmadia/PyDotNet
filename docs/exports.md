@@ -321,6 +321,47 @@ sensor.buffer()[0] = 1.0          # .NET sees the write
 - **Arrays:** a `T[]` result is converted to a `list`, as everywhere in PyDotNet. Return
   `array.AsMemory()` to lend it instead.
 
+## DLPack tensors
+
+A `DLPackTensor` parameter takes any array with `__dlpack__`: a NumPy array, a PyTorch or
+JAX tensor, or a `pydotnet.DLPackArray`. A `DLPackArray` result goes the other way: Python
+gets a `pydotnet.DLPackArray`, which `numpy.from_dlpack`, `torch.from_dlpack` or any other
+DLPack consumer reads. Neither direction copies.
+
+```csharp
+[PyExport]
+public static class Images
+{
+    public static DLPackArray Load(string path)
+    {
+        float[] pixels = Decode(path, out var height, out var width);
+        return DLPackArray.Create<float>(pixels, height, width, 3);
+    }
+
+    public static double Brightness(DLPackTensor image) => image.AsSpan<float>().ToArray().Average();
+}
+```
+
+```python
+image = np.from_dlpack(Images.load("cat.png"))   # shape (h, w, 3), the .NET memory itself
+Images.brightness(torch.rand(4, 4, 3))           # read in place
+```
+
+- **Parameters:** the tensor is imported when the call starts and handed back when it
+  returns, so don't keep it, or a span over it, past the call. It may be on any device;
+  `DeviceType` says which, and `AsSpan<T>()` works on the CPU only. A `DLPackTensor?`
+  parameter also takes `None`.
+- **Results:** `DLPackArray.Create<T>(memory, shape)` describes row-major memory of a
+  primitive number type. The memory is pinned when the result crosses to Python and stays
+  pinned until the consumer's array is freed, so returning memory the class keeps using is
+  safe; changes either side makes are visible to the other.
+- **Read once:** a `pydotnet.DLPackArray` hands its memory to the first consumer. Reading it
+  again raises an error; call the method again instead.
+- **Not supported:** `DLPackTensor` parameters on `async` methods, since they would be
+  released before the task finishes. `Task<DLPackArray>` results are fine.
+- **Stubs:** parameters are typed `pydotnet.DLPackExportable`, and results
+  `pydotnet.DLPackArray`.
+
 ## Arrow tables
 
 With the [PyDotNet.Arrow](arrow.md) package referenced, `RecordBatch` and

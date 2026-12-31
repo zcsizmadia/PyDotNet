@@ -500,6 +500,13 @@ internal static partial class NativeMethods
         IntPtr namePtr,
         IntPtr destructor);
 
+    /// <summary>
+    /// Renames a capsule. CPython keeps <paramref name="namePtr"/>, so it must stay valid for
+    /// the capsule's lifetime. Returns 0 on success.
+    /// </summary>
+    [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern int PyCapsule_SetName(IntPtr capsule, IntPtr namePtr);
+
     // ── sys module ─────────────────────────────────────────────────────────
 
     [DllImport(PythonDll, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
