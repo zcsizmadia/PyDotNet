@@ -133,7 +133,7 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 
 | | |
 |---|---|
-| PYX001 | Structs, interfaces, generic or nested classes |
+| PYX001 | Ref structs, nested types, and generic types whose type parameters aren't constrained to exported types |
 | PYX002 | More than one public constructor |
 | PYX003 | Events, indexers, operators, static properties and fields, write-only properties, required members |
 | PYX004 | A parameter type that neither converts nor fits in a handle |
@@ -145,6 +145,8 @@ Each of these is a build error that names the member. Nothing is skipped silentl
 | PYX010 | More parameters than a delegate can carry |
 | PYX011 | (Information) A member of a class you do not own, left out |
 | PYX012 | (Information) Which of a class you do not own's overloads was exported |
+| PYX014 | (Information) Which classes an `IncludeDerived` or namespace pattern exported |
+| PYX015 | (Information) A class a pattern left out, and why |
 
 Resolve each one with `[PyIgnore]` to leave the member out, or `[PyName("...")]` to give
 it another Python name.
@@ -205,6 +207,144 @@ Shape()                            # TypeError: an abstract class has no constru
   nearest exported base, and its overrides still run.
 - **Abstract classes** can be exported, without a constructor.
 - **The stub** declares the same hierarchy, such as `class Circle(Shape):`.
+
+### Interfaces
+
+An interface is exported like a class, and becomes a Python class whose methods call
+through the interface:
+
+```csharp
+[PyExport]
+public interface IAccount
+{
+    double Balance { get; }
+    void Deposit(double amount);
+}
+
+internal sealed class Account : IAccount           // never exported
+{
+    private double _balance;
+    double IAccount.Balance => _balance;            // explicit implementations
+    void IAccount.Deposit(double amount) => _balance += amount;
+}
+
+[PyExport]
+public static class Bank
+{
+    public static IAccount Open() => new Account();
+}
+```
+
+```python
+account = Bank.open()
+account.deposit(5.0)               # no cast: the call goes through IAccount
+isinstance(account, IAccount)      # True
+```
+
+- **Explicit implementations work**, because the generated code calls the interface, not
+  the class. The implementing class doesn't need to be exported, or even public.
+- **`isinstance` follows .NET.** An exported class's Python class also derives from the
+  exported interfaces it implements, and an exported interface from its exported base
+  interfaces. An object whose class isn't exported arrives as a class made for it once,
+  deriving from its nearest exported base class and every exported interface it implements.
+- **Members of base interfaces that aren't exported** are on the interface's Python class,
+  when they are declared in the same assembly.
+- **Not supported:** static abstract and static virtual members, which can only be called
+  through a type parameter (PYX003). An interface has no constructor.
+- With **`IncludeDerived`** on an interface, the pattern exports the classes and interfaces
+  that implement it.
+
+### Structs
+
+A struct is exported like a class, and crosses as a copy:
+
+```csharp
+[PyExport]
+public readonly record struct Money(double Amount, string Currency)
+{
+    public Money Add(Money other) => new(Amount + other.Amount, Currency);
+}
+```
+
+```python
+total = Money(5.0, "EUR").add(Money(2.5, "EUR"))
+total == Money(7.5, "EUR")         # True: equality is the struct's own
+total.amount = 1.0                 # AttributeError: read-only
+```
+
+- **Read-only in Python.** Python holds its own copy, so a setter would change that copy
+  and nothing else. Properties and fields have no setters, and a method that mutates the
+  struct changes a copy. Return a new value instead, as `Add` does.
+- **Constructors.** A struct that declares a constructor is built with it. One that
+  doesn't is built with no arguments, as `default`.
+- **Equality** and hashing are the struct's own, so equal values compare equal and work
+  as dictionary keys.
+- **Not supported:** `ref struct` types, which can't leave the stack (PYX001).
+
+### Constrained generics
+
+Python can't name a type argument, so a generic type is exported as one Python class per
+construction. When its type parameters are constrained, the generator makes the
+constructions itself, from the exported types each constraint admits:
+
+```csharp
+[PyExport]
+public sealed class ShapeBag<T> where T : Shape
+{
+    public void Add(T item) { /* ... */ }
+    public T First() => throw new NotImplementedException();
+}
+```
+
+```python
+bag = ShapeBagOfCircle()           # also ShapeBagOfShape and ShapeBagOfSquare
+bag.add(Circle(1.0))
+bag.add(Square(1.0))               # TypeError: this construction takes Circle
+```
+
+- **Type arguments** are the exported types that aren't generic themselves and satisfy
+  every constraint, including `class`, `struct` and `new()`. Constructions are never
+  nested, so `ShapeBag<ShapeBag<Circle>>` isn't made.
+- **Names** follow the type arguments: `ShapeBagOfCircle`, or `PairOfCircleAndSquare` for
+  two parameters.
+- **The same works on the assembly** for a generic in another assembly:
+  `[assembly: PyExport(typeof(Repository<>))]`.
+- **Errors (PYX001):** a type parameter with no base class or interface constraint, since
+  any type would do; a constraint that mentions a type parameter, such as
+  `where T : IComparable<T>`; and more than 64 constructions. In each case, export the
+  constructions Python needs with `typeof`, such as `typeof(ShapeBag<Circle>)`.
+- **What each generic exported** is reported as information (PYX014).
+
+### Exporting a hierarchy or a namespace at once
+
+Rather than marking each class, name the root of a hierarchy, or a namespace:
+
+```csharp
+[PyExport(IncludeDerived = true)]                          // this class and all derived from it
+public abstract class Expression { /* ... */ }
+
+[assembly: PyExport(typeof(Contoso.Node), IncludeDerived = true)]   // a root in another assembly
+[assembly: PyExport("Contoso.Geometry.*")]                         // every class in a namespace
+```
+
+- **`IncludeDerived`** finds derived classes in this assembly and in every referenced
+  assembly that references the root's. A root in the framework, such as `Exception`,
+  searches every reference, so prefer a root of your own.
+- **A namespace pattern** takes the public classes, interfaces and structs declared in
+  that namespace. Nested
+  namespaces are not included: name each one.
+- **Rules by origin.** A class declared in this assembly follows the rules for `[PyExport]`
+  classes: `[PyName]` and `[PyIgnore]` apply, and an unsupported member is an error. A class
+  from another assembly follows those for classes you do not own (below).
+- **What is left out.** Classes that can't be exported are skipped, each reported as
+  information (PYX015): generic classes, nested classes of this assembly, and classes this
+  assembly can't access, such as another assembly's `internal` classes. An instance of a
+  skipped class still reaches Python, as its nearest exported base.
+- **Size.** How many classes each pattern exported, and which, is reported as information
+  (PYX014), so a pattern that pulls in more than intended shows up in the build output.
+- **Precedence.** A class also marked `[PyExport]`, or exported with `typeof`, keeps that
+  export, and the pattern skips it. To rename a class a pattern exports, export it with
+  `typeof` and `Name`.
 
 ## Classes you do not own
 
@@ -271,7 +411,7 @@ and `StringBuilder()` is the parameterless constructor.
 - **Abstract classes** have no `__init__`. Their value is in the instances .NET returns:
   a `MemoryStream` returned from a method typed `Stream` arrives as the exported `Stream`.
 - **Build errors (PYX001):**
-  - structs, interfaces, enums, arrays and open generics;
+  - ref structs, enums, arrays and open generics;
   - classes PyDotNet already converts, such as `string` or `List<T>`, since exporting
     one would replace its conversion everywhere;
   - a class exported twice, or also marked `[PyExport]` where it is declared.

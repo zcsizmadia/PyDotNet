@@ -30,8 +30,11 @@ internal sealed class TypeEmitter(
     TypeMapping mapping,
     List<Diagnostic> diagnostics,
     ForeignExport? foreign = null,
-    INamedTypeSymbol? exportedBase = null)
+    INamedTypeSymbol? exportedBase = null,
+    IReadOnlyList<INamedTypeSymbol>? exportedInterfaces = null)
 {
+    private readonly IReadOnlyList<INamedTypeSymbol> _interfaces = exportedInterfaces ?? [];
+
     // Func and Action carry at most 16 parameters.
     private const int MaxDelegateParameters = 16;
 
@@ -72,7 +75,7 @@ internal sealed class TypeEmitter(
         }
 
         PythonName = foreign is null
-            ? Naming.ExplicitName(type) ?? type.Name
+            ? type.TypeArguments.IsEmpty ? Naming.ExplicitName(type) ?? type.Name : Naming.ForeignName(type)
             : foreign.Name ?? Naming.ForeignName(type);
         if (!Naming.IsValidIdentifier(PythonName))
         {
@@ -90,6 +93,14 @@ internal sealed class TypeEmitter(
         {
             if (!IsCandidate(member))
             {
+                continue;
+            }
+
+            // A static abstract or virtual interface member is reached through a type
+            // parameter constrained to the interface, which Python has no way to name.
+            if (type.TypeKind == TypeKind.Interface && member.IsStatic && (member.IsAbstract || member.IsVirtual))
+            {
+                Report(Diagnostics.UnsupportedMember, member, Label(member), "static abstract and virtual interface members are not supported");
                 continue;
             }
 
@@ -142,6 +153,9 @@ internal sealed class TypeEmitter(
             .Append("                    new global::PyDotNet.Exports.PyExportedType(\n")
             .Append("                        typeof(").Append(TypeName).Append("),\n")
             .Append("                        ").Append(exportedBase is null ? "null" : "typeof(" + exportedBase.ToDisplayString(_qualified) + ")").Append(",\n")
+            .Append("                        ").Append(_interfaces.Count == 0
+                ? "null"
+                : "new global::System.Type[] { " + string.Join(", ", _interfaces.Select(i => "typeof(" + i.ToDisplayString(_qualified) + ")")) + " }").Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(PythonName)).Append(",\n")
             .Append("                        ").Append(PyExportGenerator.Literal(doc)).Append(",\n")
             .Append("                        ").Append(_constructor).Append(",\n")
@@ -153,9 +167,10 @@ internal sealed class TypeEmitter(
 
         var stub = new StringBuilder();
         stub.Append("class ").Append(PythonName);
-        if (exportedBase is not null)
+        var bases = (exportedBase is null ? [] : new[] { exportedBase }).Concat(_interfaces).ToList();
+        if (bases.Count > 0)
         {
-            stub.Append('(').Append(mapping.ExportedName(exportedBase)).Append(')');
+            stub.Append('(').Append(string.Join(", ", bases.Select(mapping.ExportedName))).Append(')');
         }
 
         stub.Append(":\n");
@@ -191,6 +206,22 @@ internal sealed class TypeEmitter(
         var members = type.GetMembers().ToList();
         if (foreign is not null)
         {
+            return members;
+        }
+
+        if (type.TypeKind == TypeKind.Interface)
+        {
+            // Python inherits the exported base interfaces' members; the rest are added here.
+            var exportedAncestors = new HashSet<INamedTypeSymbol>(
+                _interfaces.SelectMany(i => i.AllInterfaces.Prepend(i)), SymbolEqualityComparer.Default);
+            var contributing = type.AllInterfaces.Where(inherited =>
+                !exportedAncestors.Contains(inherited) &&
+                SymbolEqualityComparer.Default.Equals(inherited.ContainingAssembly, type.ContainingAssembly));
+            foreach (var inherited in contributing)
+            {
+                members.AddRange(inherited.GetMembers().Where(m => !IsOverriddenOrHidden(m, members)));
+            }
+
             return members;
         }
 
@@ -377,13 +408,17 @@ internal sealed class TypeEmitter(
 
         string? reason = null;
 
-        if (type.TypeKind != TypeKind.Class)
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
         {
-            reason = "only classes can be exported";
+            reason = "only classes, interfaces and structs can be exported";
         }
-        else if (type.IsGenericType)
+        else if (type.IsRefLikeType)
         {
-            reason = "generic classes cannot be exported";
+            reason = "a ref struct cannot leave the stack";
+        }
+        else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
+        {
+            reason = "an open generic type needs its type parameters constrained to exported types";
         }
         else if (type.ContainingType is not null)
         {
@@ -411,9 +446,13 @@ internal sealed class TypeEmitter(
     {
         string? reason = null;
 
-        if (type.TypeKind != TypeKind.Class)
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface or TypeKind.Struct))
         {
-            reason = "only classes can be exported";
+            reason = "only classes, interfaces and structs can be exported";
+        }
+        else if (type.IsRefLikeType)
+        {
+            reason = "a ref struct cannot leave the stack";
         }
         else if (type.IsUnboundGenericType || ContainsTypeParameter(type))
         {
@@ -708,6 +747,9 @@ internal sealed class TypeEmitter(
         // A value PyDotNet cannot convert crosses as an opaque handle, in both directions.
         var lent = mapping.MemoryReturn(valueType, out var memoryKind) is not null && memoryKind == HandleKind.Memory;
         var getType = lent ? "memoryview" : mapping.Return(valueType);
+        // A struct reaches Python as a copy, so a setter would change the copy and nothing
+        // else: its properties and fields are read-only there.
+        settable &= !type.IsValueType;
         var setType = settable ? mapping.Parameter(valueType) : null;
         var getHandle = getType is null;
         var setHandle = settable && setType is null;
@@ -819,6 +861,13 @@ internal sealed class TypeEmitter(
         if (type.IsStatic || type.IsAbstract || constructors.Count == 0)
         {
             return;
+        }
+
+        // Every struct has a parameterless constructor; one that declares others is meant
+        // to be built with those.
+        if (type.IsValueType && constructors.Count > 1)
+        {
+            constructors.RemoveAll(c => c.IsImplicitlyDeclared && c.Parameters.Length == 0);
         }
 
         if (constructors.Count > 1)

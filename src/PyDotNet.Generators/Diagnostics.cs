@@ -121,6 +121,25 @@ internal static class Diagnostics
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    // IncludeDerived and namespace patterns export classes the author did not name one by
+    // one, so how many, and which were passed over, is information.
+
+    internal static readonly DiagnosticDescriptor ClassesIncluded = new(
+        "PYX014",
+        "Classes exported by a pattern",
+        "{0} exports {1} type(s): {2}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ClassSkipped = new(
+        "PYX015",
+        "Class left out of a pattern",
+        "'{0}' is not exported by {1}: {2}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
     internal static readonly DiagnosticDescriptor UnsupportedRecord = new(
         "PYR001",
         "Type cannot have a generated DataFrame materializer",

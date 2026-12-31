@@ -67,3 +67,21 @@ public static class Shapes
 
     public static double TotalArea(Shape[] shapes) => shapes.Sum(s => s.Area());
 }
+
+/// <summary>
+/// A constrained generic (#266): exported as ShapeBagOfShape, ShapeBagOfCircle and
+/// ShapeBagOfSquare, one per exported type its constraint admits.
+/// </summary>
+[PyExport]
+public sealed class ShapeBag<T> where T : Shape
+{
+    private readonly List<T> _items = [];
+
+    public void Add(T item) => _items.Add(item);
+
+    public T First() => _items[0];
+
+    public int Count => _items.Count;
+
+    public double TotalArea() => _items.Sum(s => s.Area());
+}

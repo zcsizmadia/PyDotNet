@@ -23,7 +23,7 @@ public sealed class PyExportedType
         string? doc,
         Delegate? constructor,
         IReadOnlyList<PyExportedMember> members)
-        : this(type, null, name, doc, constructor, members)
+        : this(type, null, null, name, doc, constructor, members)
     {
     }
 
@@ -32,6 +32,9 @@ public sealed class PyExportedType
     /// <param name="baseType">
     /// The nearest base class the same module exports, whose Python class this one derives
     /// from, or <see langword="null"/>.
+    /// </param>
+    /// <param name="interfaces">
+    /// The exported interfaces the Python class also derives from, or <see langword="null"/>.
     /// </param>
     /// <param name="name">The Python class name.</param>
     /// <param name="doc">The docstring.</param>
@@ -43,6 +46,7 @@ public sealed class PyExportedType
     public PyExportedType(
         Type type,
         Type? baseType,
+        IReadOnlyList<Type>? interfaces,
         string name,
         string? doc,
         Delegate? constructor,
@@ -50,6 +54,7 @@ public sealed class PyExportedType
     {
         Type = type ?? throw new ArgumentNullException(nameof(type));
         BaseType = baseType;
+        Interfaces = interfaces ?? [];
         Name = string.IsNullOrEmpty(name) ? throw new ArgumentException("A name is required.", nameof(name)) : name;
         Doc = doc;
         Constructor = constructor;
@@ -61,6 +66,9 @@ public sealed class PyExportedType
 
     /// <summary>The nearest exported base class, or <see langword="null"/>.</summary>
     public Type? BaseType { get; }
+
+    /// <summary>The exported interfaces the Python class also derives from.</summary>
+    public IReadOnlyList<Type> Interfaces { get; }
 
     /// <summary>The Python class name.</summary>
     public string Name { get; }

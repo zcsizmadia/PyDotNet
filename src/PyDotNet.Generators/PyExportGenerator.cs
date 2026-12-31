@@ -75,7 +75,21 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             CheckClassAttribute(symbol, diagnostics);
         }
 
-        var foreign = ForeignExports(assemblyExports, module, diagnostics);
+        var patterns = new List<Pattern>();
+        foreach (var symbol in owned)
+        {
+            var includeDerived = symbol.GetAttributes().Any(a =>
+                a.AttributeClass?.ToDisplayString() == ExportAttribute &&
+                a.NamedArguments.Any(n => n.Key == "IncludeDerived" && n.Value.Value is true));
+            if (includeDerived)
+            {
+                patterns.Add(new Pattern(
+                    symbol.Locations.FirstOrDefault() ?? Location.None, $"IncludeDerived on {symbol.Name}", symbol, null));
+            }
+        }
+
+        var generics = new List<(INamedTypeSymbol Definition, ForeignExport? Export, Location Location, string Description)>();
+        var foreign = ForeignExports(assemblyExports, module, diagnostics, patterns, generics);
         foreach (var (type, export) in foreign)
         {
             mapping.ForeignExports[type] = export.Name ?? Naming.ForeignName(type);
@@ -84,7 +98,14 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         var candidates = new List<(INamedTypeSymbol Type, ForeignExport? Export)>();
         foreach (var symbol in owned)
         {
-            candidates.Add((symbol, null));
+            if (symbol.IsGenericType && symbol.ContainingType is null)
+            {
+                generics.Add((symbol, null, symbol.Locations.FirstOrDefault() ?? Location.None, $"[PyExport] on {symbol.ToDisplayString()}"));
+            }
+            else
+            {
+                candidates.Add((symbol, null));
+            }
         }
 
         foreach (var (type, export) in foreign)
@@ -92,18 +113,88 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             candidates.Add((type, export));
         }
 
+        // The classes IncludeDerived and namespace patterns name. One declared here is the
+        // author's, so it follows the rules for [PyExport] classes; one from another assembly
+        // follows those for a class exported with typeof.
+        var named = new HashSet<INamedTypeSymbol>(candidates.Select(c => c.Type), SymbolEqualityComparer.Default);
+        foreach (var pattern in patterns)
+        {
+            var included = new List<string>();
+            foreach (var type in Expand(compilation, pattern))
+            {
+                if (named.Contains(type) || Naming.HasAttribute(type, ExportAttribute))
+                {
+                    continue;
+                }
+
+                var reason = Excluded(compilation, type, module);
+                if (reason is not null)
+                {
+                    diagnostics.Add(Diagnostic.Create(
+                        Diagnostics.ClassSkipped, pattern.Location, type.ToDisplayString(), pattern.Description, reason));
+                    continue;
+                }
+
+                named.Add(type);
+                included.Add(type.ToDisplayString());
+                var isOwned = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
+                mapping.ForeignExports[type] = isOwned ? Naming.ExplicitName(type) ?? type.Name : Naming.ForeignName(type);
+                candidates.Add((type, isOwned ? null : new ForeignExport(pattern.Location, null, ImmutableArray<string>.Empty)));
+            }
+
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.ClassesIncluded,
+                pattern.Location,
+                pattern.Description,
+                included.Count,
+                included.Count == 0 ? "none" : string.Join(", ", included.Take(20)) + (included.Count > 20 ? ", ..." : "")));
+        }
+
+        // Open generics, closed over the exported types their constraints admit. Only the
+        // types exported so far are type arguments, never other constructions, so nesting
+        // such as CustomList<CustomList<X>> can't multiply out.
+        var arguments = named
+            .Where(t => !t.IsGenericType)
+            .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)
+            .ToList();
+        foreach (var (definition, export, location, description) in generics)
+        {
+            var constructions = Close(definition, arguments, location, description, diagnostics);
+            var included = new List<string>();
+            foreach (var construction in constructions)
+            {
+                if (!named.Add(construction))
+                {
+                    continue;
+                }
+
+                included.Add(construction.ToDisplayString());
+                mapping.ForeignExports[construction] = Naming.ForeignName(construction);
+                candidates.Add((construction, export is null ? null : new ForeignExport(export.Location, null, ImmutableArray<string>.Empty)));
+            }
+
+            if (constructions.Count > 0)
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    Diagnostics.ClassesIncluded, location, description, included.Count, string.Join(", ", included.Take(20)) + (included.Count > 20 ? ", ..." : "")));
+            }
+        }
+
         // Bases first, so each Python class is built after the class it derives from, and
         // the stub defines a base before using it. OrderBy is stable, so classes at the same
         // depth keep their order.
-        candidates = candidates.OrderBy(c => Depth(c.Type)).ToList();
+        var depths = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        candidates = candidates.OrderBy(c => Depth(c.Type, depths)).ToList();
         var exportedTypes = new HashSet<INamedTypeSymbol>(candidates.Select(c => c.Type), SymbolEqualityComparer.Default);
 
         var classNames = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
 
         foreach (var (symbol, export) in candidates)
         {
+            var exportedBase = symbol.TypeKind == TypeKind.Class ? NearestExportedBase(symbol, exportedTypes) : null;
             var emitter = new TypeEmitter(
-                symbol, emitters.Count, mapping, diagnostics, export, NearestExportedBase(symbol, exportedTypes));
+                symbol, emitters.Count, mapping, diagnostics, export, exportedBase,
+                ExportedInterfaces(symbol, exportedBase, exportedTypes));
             if (!emitter.Analyze())
             {
                 continue;
@@ -124,7 +215,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
             emitters.Add(emitter);
         }
 
-        foreach (var diagnostic in diagnostics)
+        // Each construction of a generic reports the same problem with a member once more.
+        var distinct = diagnostics
+            .GroupBy(d => d.Id + "|" + d.Location + "|" + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparer.Ordinal)
+            .Select(g => g.First());
+        foreach (var diagnostic in distinct)
         {
             output.ReportDiagnostic(diagnostic);
         }
@@ -149,15 +244,288 @@ public sealed class PyExportGenerator : IIncrementalGenerator
         }
     }
 
-    private static int Depth(INamedTypeSymbol type)
+    /// <summary>A class hierarchy (<see cref="Root"/>) or namespace exported as a whole.</summary>
+    private sealed class Pattern(Location location, string description, INamedTypeSymbol? root, string? @namespace)
     {
-        var depth = 0;
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        internal Location Location { get; } = location;
+
+        internal string Description { get; } = description;
+
+        internal INamedTypeSymbol? Root { get; } = root;
+
+        internal string? Namespace { get; } = @namespace;
+    }
+
+    /// <summary>
+    /// The classes a pattern names, in a stable order. For a hierarchy, only this assembly
+    /// and the assemblies that reference the root's can derive from it, so the rest, such
+    /// as the framework, are not searched.
+    /// </summary>
+    private static IEnumerable<INamedTypeSymbol> Expand(Compilation compilation, Pattern pattern)
+    {
+        IEnumerable<INamedTypeSymbol> types;
+        if (pattern.Root is { } root)
         {
-            depth++;
+            var rootAssembly = root.ContainingAssembly;
+            var assemblies = compilation.SourceModule.ReferencedAssemblySymbols
+                .Where(a => SymbolEqualityComparer.Default.Equals(a, rootAssembly) ||
+                            a.Modules.Any(m => m.ReferencedAssemblySymbols.Contains(rootAssembly, SymbolEqualityComparer.Default)))
+                .Prepend(compilation.Assembly);
+            types = assemblies
+                .SelectMany(a => AllTypes(a.GlobalNamespace))
+                .Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface && DerivesFrom(t, root));
+        }
+        else
+        {
+            var ns = compilation.GlobalNamespace;
+            foreach (var part in pattern.Namespace!.Split('.'))
+            {
+                ns = ns?.GetNamespaceMembers().FirstOrDefault(n => n.Name == part);
+            }
+
+            types = ns is null ? [] : ns.GetTypeMembers().Where(t => t.TypeKind is TypeKind.Class or TypeKind.Interface or TypeKind.Struct);
         }
 
+        return types
+            .Where(t => t.CanBeReferencedByName)
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal);
+    }
+
+    private static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceSymbol ns)
+    {
+        foreach (var type in ns.GetTypeMembers())
+        {
+            yield return type;
+            foreach (var nested in Nested(type))
+            {
+                yield return nested;
+            }
+        }
+
+        foreach (var child in ns.GetNamespaceMembers())
+        {
+            foreach (var type in AllTypes(child))
+            {
+                yield return type;
+            }
+        }
+    }
+
+    private static IEnumerable<INamedTypeSymbol> Nested(INamedTypeSymbol type)
+    {
+        foreach (var nested in type.GetTypeMembers())
+        {
+            yield return nested;
+            foreach (var deeper in Nested(nested))
+            {
+                yield return deeper;
+            }
+        }
+    }
+
+    private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol root)
+    {
+        if (root.TypeKind == TypeKind.Interface)
+        {
+            return type.AllInterfaces.Contains(root, SymbolEqualityComparer.Default);
+        }
+
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, root))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Why a class a pattern names cannot be exported, or <see langword="null"/>.</summary>
+    private static string? Excluded(Compilation compilation, INamedTypeSymbol type, string module)
+    {
+        if (!compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))
+        {
+            return "it is not accessible from this assembly; instances arrive as its nearest exported base";
+        }
+
+        if (type.IsGenericType)
+        {
+            return "it is generic; export a construction with typeof";
+        }
+
+        if (type.IsRefLikeType)
+        {
+            return "it is a ref struct";
+        }
+
+        var isOwned = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
+        if (isOwned && type.ContainingType is not null)
+        {
+            return "it is nested";
+        }
+
+        if (!isOwned)
+        {
+            for (var current = type; current is not null; current = current.ContainingType)
+            {
+                if (current.DeclaredAccessibility != Accessibility.Public)
+                {
+                    return "it is not public";
+                }
+            }
+        }
+
+        var probe = new TypeMapping(module);
+        if (probe.Return(type) is not null || probe.Parameter(type) is not null)
+        {
+            return "PyDotNet already converts it to a Python value";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// How far a type is from having no base class or interface, so that ordering by it
+    /// puts every base class and interface before the types deriving from it.
+    /// </summary>
+    private const int MaxConstructions = 64;
+
+    /// <summary>
+    /// The constructions of an open generic that its constraints admit, each type argument
+    /// one of the exported, non-generic types. Reports, and returns none, when a type
+    /// parameter is unconstrained, so that any type would do, or when there are too many.
+    /// </summary>
+    private static List<INamedTypeSymbol> Close(
+        INamedTypeSymbol definition,
+        List<INamedTypeSymbol> arguments,
+        Location location,
+        string description,
+        List<Diagnostic> diagnostics)
+    {
+        var choices = new List<List<INamedTypeSymbol>>();
+        foreach (var parameter in definition.TypeParameters)
+        {
+            string? reason = null;
+            if (parameter.ConstraintTypes.IsEmpty)
+            {
+                reason = $"type parameter '{parameter.Name}' has no base class or interface constraint, so any type would do; " +
+                    "constrain it to an exported type, or export a construction such as typeof(" + definition.Name + "<string>)";
+            }
+            else if (parameter.ConstraintTypes.Any(ContainsTypeParameter) || parameter.HasUnmanagedTypeConstraint)
+            {
+                reason = $"the constraints on '{parameter.Name}' can't be satisfied from the exported types alone; export a construction with typeof";
+            }
+
+            if (reason is not null)
+            {
+                diagnostics.Add(Diagnostic.Create(Diagnostics.UnsupportedType, location, definition.ToDisplayString(), reason));
+                return [];
+            }
+
+            choices.Add(arguments.Where(a => Satisfies(parameter, a)).ToList());
+        }
+
+        var count = choices.Aggregate(1L, (product, choice) => product * choice.Count);
+        if (count > MaxConstructions)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.UnsupportedType, location, definition.ToDisplayString(),
+                $"its constraints admit {count} constructions, more than {MaxConstructions}; narrow them, or export the ones Python needs with typeof"));
+            return [];
+        }
+
+        if (count == 0)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                Diagnostics.ClassSkipped, location, definition.ToDisplayString(), description, "no exported type satisfies its constraints"));
+            return [];
+        }
+
+        IEnumerable<ImmutableArray<ITypeSymbol>> combinations = [ImmutableArray<ITypeSymbol>.Empty];
+        foreach (var choice in choices)
+        {
+            combinations = combinations.SelectMany(prefix => choice.Select(a => prefix.Add(a))).ToList();
+        }
+
+        return combinations.Select(args => definition.Construct([.. args])).ToList();
+    }
+
+    private static bool ContainsTypeParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        INamedTypeSymbol named => named.TypeArguments.Any(ContainsTypeParameter),
+        IArrayTypeSymbol array => ContainsTypeParameter(array.ElementType),
+        _ => false,
+    };
+
+    private static bool Satisfies(ITypeParameterSymbol parameter, INamedTypeSymbol argument)
+    {
+        if ((parameter.HasReferenceTypeConstraint && argument.IsValueType) ||
+            (parameter.HasValueTypeConstraint && !argument.IsValueType))
+        {
+            return false;
+        }
+
+        if (parameter.HasConstructorConstraint &&
+            !argument.IsValueType &&
+            (argument.IsAbstract || !argument.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.IsEmpty)))
+        {
+            return false;
+        }
+
+        return parameter.ConstraintTypes.All(constraint =>
+            constraint is INamedTypeSymbol named &&
+            (SymbolEqualityComparer.Default.Equals(argument, named) ||
+             DerivesFrom(argument, named) ||
+             argument.AllInterfaces.Contains(named, SymbolEqualityComparer.Default)));
+    }
+
+    private static int Depth(INamedTypeSymbol type, Dictionary<INamedTypeSymbol, int> depths)
+    {
+        if (depths.TryGetValue(type, out var known))
+        {
+            return known;
+        }
+
+        var depth = 0;
+        if (type.BaseType is { } baseType)
+        {
+            depth = Depth(baseType, depths) + 1;
+        }
+
+        foreach (var implemented in type.Interfaces)
+        {
+            depth = Math.Max(depth, Depth(implemented, depths) + 1);
+        }
+
+        depths[type] = depth;
         return depth;
+    }
+
+    /// <summary>
+    /// The exported interfaces a type's Python class derives from, besides its base class:
+    /// those it implements that its exported base does not already, leaving out any that
+    /// another in the list derives from, so the Python bases are the fewest that give
+    /// <c>isinstance</c> its .NET answer.
+    /// </summary>
+    private static List<INamedTypeSymbol> ExportedInterfaces(
+        INamedTypeSymbol type, INamedTypeSymbol? exportedBase, HashSet<INamedTypeSymbol> exported)
+    {
+        var inherited = exportedBase is null
+            ? new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            : new HashSet<INamedTypeSymbol>(exportedBase.AllInterfaces, SymbolEqualityComparer.Default);
+
+        var candidates = type.AllInterfaces
+            .Where(i => exported.Contains(i) && !inherited.Contains(i))
+            .ToList();
+
+        return candidates
+            .Where(i => !candidates.Any(other =>
+                !SymbolEqualityComparer.Default.Equals(other, i) &&
+                other.AllInterfaces.Contains(i, SymbolEqualityComparer.Default)))
+            .ToList();
     }
 
     /// <summary>
@@ -178,14 +546,15 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// On a class, the attribute takes no arguments: the class's own attributes name and
+    /// On a class, the attribute takes only IncludeDerived: the class's own attributes name and
     /// exclude its members.
     /// </summary>
     private static void CheckClassAttribute(INamedTypeSymbol symbol, List<Diagnostic> diagnostics)
     {
         var withArguments = symbol.GetAttributes().Where(attribute =>
             attribute.AttributeClass?.ToDisplayString() == ExportAttribute &&
-            (attribute.ConstructorArguments.Length > 0 || attribute.NamedArguments.Length > 0));
+            (attribute.ConstructorArguments.Length > 0 ||
+             attribute.NamedArguments.Any(a => a.Key != "IncludeDerived")));
 
         foreach (var attribute in withArguments)
         {
@@ -193,7 +562,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 Diagnostics.UnsupportedType,
                 attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault(),
                 symbol.ToDisplayString(),
-                "on a class, [PyExport] takes no arguments; use [PyName] and [PyIgnore], and " +
+                "on a class, [PyExport] takes only IncludeDerived; use [PyName] and [PyIgnore], and " +
                 "[assembly: PyExport(typeof(T))] for a class this assembly does not declare"));
         }
     }
@@ -203,7 +572,11 @@ public sealed class PyExportGenerator : IIncrementalGenerator
     /// any that cannot be exported reported at its attribute.
     /// </summary>
     private static List<(INamedTypeSymbol Type, ForeignExport Export)> ForeignExports(
-        List<AttributeData> attributes, string module, List<Diagnostic> diagnostics)
+        List<AttributeData> attributes,
+        string module,
+        List<Diagnostic> diagnostics,
+        List<Pattern> patterns,
+        List<(INamedTypeSymbol Definition, ForeignExport? Export, Location Location, string Description)> generics)
     {
         var result = new List<(INamedTypeSymbol, ForeignExport)>();
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -221,6 +594,23 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                 continue;
             }
 
+            if (attribute.ConstructorArguments[0].Value is string namespacePattern)
+            {
+                if (!namespacePattern.EndsWith(".*", StringComparison.Ordinal) ||
+                    namespacePattern.Length < 3 ||
+                    namespacePattern.Substring(0, namespacePattern.Length - 2).Split('.').Any(part => !SyntaxFacts.IsValidIdentifier(part)))
+                {
+                    Reject($"\"{namespacePattern}\"", "name a namespace followed by .*, as in [assembly: PyExport(\"Contoso.Geometry.*\")]");
+                }
+                else
+                {
+                    patterns.Add(new Pattern(location, $"[assembly: PyExport(\"{namespacePattern}\")]", null,
+                        namespacePattern.Substring(0, namespacePattern.Length - 2)));
+                }
+
+                continue;
+            }
+
             // A missing or misspelled type is the compiler's error to report.
             if (attribute.ConstructorArguments[0].Value is not ITypeSymbol exported || exported.TypeKind == TypeKind.Error)
             {
@@ -229,7 +619,7 @@ public sealed class PyExportGenerator : IIncrementalGenerator
 
             if (exported is not INamedTypeSymbol named)
             {
-                Reject(exported.ToDisplayString(), "only classes can be exported");
+                Reject(exported.ToDisplayString(), "only classes, interfaces and structs can be exported");
                 continue;
             }
 
@@ -271,7 +661,18 @@ public sealed class PyExportGenerator : IIncrementalGenerator
                             .Select(v => v!)
                             .ToImmutableArray();
                         break;
+
+                    case "IncludeDerived" when argument.Value.Value is true:
+                        patterns.Add(new Pattern(location, $"IncludeDerived on {named.Name}", named, null));
+                        break;
                 }
+            }
+
+            if (named.IsUnboundGenericType)
+            {
+                generics.Add((named.OriginalDefinition, new ForeignExport(location, null, ignore), location,
+                    $"[assembly: PyExport(typeof({named.ToDisplayString()}))]"));
+                continue;
             }
 
             result.Add((named, new ForeignExport(location, name, ignore)));

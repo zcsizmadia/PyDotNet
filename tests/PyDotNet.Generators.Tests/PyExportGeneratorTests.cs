@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 
 namespace PyDotNet.Generators.Tests;
@@ -291,6 +292,329 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
+    public async Task IncludeDerived_ExportsTheHierarchy_AndReportsWhatItLeftOut()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport(IncludeDerived = true)]
+            public abstract class Node
+            {
+                public abstract int Count();
+            }
+
+            public sealed class Leaf : Node
+            {
+                public override int Count() => 1;
+            }
+
+            public sealed class Pair(Node left, Node right) : Node
+            {
+                public Node Left => left;
+                public override int Count() => left.Count() + right.Count();
+            }
+
+            internal sealed class Internal : Node
+            {
+                public override int Count() => 0;
+            }
+
+            public sealed class Box<T> : Node
+            {
+                public override int Count() => 1;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Leaf(Node):");
+        await Assert.That(stub).Contains("class Pair(Node):");
+        await Assert.That(stub).Contains("class Internal(Node):");   // this assembly's own
+        await Assert.That(stub).Contains("def left(self) -> Node:");
+        await Assert.That(stub).DoesNotContain("class Box");
+
+        var included = result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture);
+        await Assert.That(included).IsEqualTo("IncludeDerived on Node exports 3 type(s): Sample.Internal, Sample.Leaf, Sample.Pair");
+        var skipped = result.GeneratorDiagnostics.Single(d => d.Id == "PYX015").GetMessage(CultureInfo.InvariantCulture);
+        await Assert.That(skipped).StartsWith("'Sample.Box<T>' is not exported by IncludeDerived on Node: it is generic");
+    }
+
+    [Test]
+    public async Task IncludeDerived_OnTheAssemblyForm_ExportsTheRootAndItsHierarchy()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [assembly: PyExport(typeof(Sample.Animal), IncludeDerived = true)]
+
+            namespace Sample;
+
+            public class Animal
+            {
+                public virtual string Sound() => "...";
+            }
+
+            public class Dog : Animal
+            {
+                public override string Sound() => "woof";
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Stub!).Contains("class Animal:");
+        await Assert.That(result.Stub!).Contains("class Dog(Animal):");
+    }
+
+    [Test]
+    public async Task NamespacePattern_ExportsTheNamespacesClasses_NotNestedNamespaces()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [assembly: PyExport("Geometry.*")]
+
+            namespace Geometry
+            {
+                public sealed class Point(double x, double y)
+                {
+                    public double X => x;
+                    public double Y => y;
+                }
+
+                public static class Distance
+                {
+                    public static double Between(Point a, Point b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+                }
+
+                public interface IShape { }
+
+                public struct Size { }
+            }
+
+            namespace Geometry.Solids
+            {
+                public sealed class Cube { }
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Point:");
+        await Assert.That(stub).Contains("def between(a: Point, b: Point) -> float:");
+        await Assert.That(stub).DoesNotContain("class Cube");
+        await Assert.That(stub).Contains("class IShape:");
+        await Assert.That(stub).Contains("class Size:");
+        await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("[assembly: PyExport(\"Geometry.*\")] exports 4 type(s): Geometry.Distance, Geometry.IShape, Geometry.Point, Geometry.Size");
+    }
+
+    [Test]
+    [Arguments("Geometry")]
+    [Arguments("Geometry.**")]
+    [Arguments("*")]
+    public async Task NamespacePattern_Malformed_IsReported(string pattern)
+    {
+        var result = GeneratorHarness.Run(Usings + $$"""
+            [assembly: PyExport("{{pattern}}")]
+            namespace Geometry { public sealed class Point { } }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX001"]);
+    }
+
+    [Test]
+    public async Task Interfaces_AreExported_AndClassesDeriveFromThem()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public interface INamed
+            {
+                string Name { get; }
+            }
+
+            [PyExport]
+            public interface IAccount : INamed
+            {
+                double Balance { get; }
+                void Deposit(double amount);
+            }
+
+            public interface IHidden
+            {
+                int Secret();
+            }
+
+            [PyExport]
+            public interface IAudited : IHidden
+            {
+                int Changes { get; }
+            }
+
+            [PyExport]
+            public sealed class Vault : IAccount, IAudited
+            {
+                private double _balance;
+                string INamed.Name => "vault";
+                double IAccount.Balance => _balance;
+                void IAccount.Deposit(double amount) => _balance += amount;
+                int IAudited.Changes => 0;
+                int IHidden.Secret() => 42;
+                public static IAccount Open() => new Vault();
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class INamed:");
+        await Assert.That(stub).Contains("class IAccount(INamed):");
+        await Assert.That(stub).Contains("class Vault(IAccount, IAudited):");
+        await Assert.That(stub).Contains("def open() -> IAccount:");
+
+        // IHidden isn't exported, so IAudited carries its members.
+        var audited = stub.Substring(stub.IndexOf("class IAudited", StringComparison.Ordinal));
+        await Assert.That(audited.Substring(0, audited.IndexOf("\n\n\n", StringComparison.Ordinal))).Contains("def secret(self) -> int:");
+
+        // Explicit implementations are called through the interface.
+        await Assert.That(result.Source!).Contains("global::Sample.IAccount self, double amount");
+        await Assert.That(stub.IndexOf("class INamed:", StringComparison.Ordinal))
+            .IsLessThan(stub.IndexOf("class IAccount(INamed):", StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task Interfaces_StaticAbstractMembers_AreReported()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            [PyExport]
+            public interface IParse
+            {
+                static abstract IParse Parse(string text);
+            }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX003"]);
+    }
+
+    [Test]
+    public async Task IncludeDerived_OnAnInterface_ExportsItsImplementations()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport(IncludeDerived = true)]
+            public interface IShape
+            {
+                double Area();
+            }
+
+            public sealed class Square(double side) : IShape
+            {
+                public double Area() => side * side;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.Stub!).Contains("class Square(IShape):");
+    }
+
+    [Test]
+    public async Task Structs_AreExported_ReadOnly_WithTheirDeclaredConstructor()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public struct Money(decimal amount, string currency)
+            {
+                public decimal Amount { get; set; } = amount;
+                public string Currency = currency;
+                public readonly Money Add(Money other) => new(Amount + other.Amount, Currency);
+            }
+            """);
+
+        await Assert.That(result.GeneratorDiagnostics).IsEmpty();
+        await Assert.That(result.CompilationErrors).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class Money:");
+        await Assert.That(stub).Contains("def __init__(self, amount: decimal.Decimal, currency: str) -> None:");
+        await Assert.That(stub).Contains("def add(self, other: Money) -> Money:");
+        await Assert.That(stub).DoesNotContain(".setter");
+    }
+
+    [Test]
+    public async Task ConstrainedGenerics_AreClosedOverTheExportedTypesTheyAdmit()
+    {
+        var result = GeneratorHarness.Run(Usings + """
+            namespace Sample;
+
+            [PyExport]
+            public abstract class Shape
+            {
+                public abstract double Area();
+            }
+
+            [PyExport]
+            public sealed class Circle : Shape
+            {
+                public override double Area() => 3;
+            }
+
+            [PyExport]
+            public sealed class Square : Shape
+            {
+                public override double Area() => 4;
+            }
+
+            [PyExport]
+            public sealed class Unrelated { }
+
+            [PyExport]
+            public sealed class Bag<T> where T : Shape
+            {
+                private readonly List<T> _items = [];
+                public void Add(T item) => _items.Add(item);
+                public T First() => _items[0];
+                public int Count => _items.Count;
+            }
+            """);
+
+        await Assert.That(result.CompilationErrors).IsEmpty();
+        await Assert.That(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)).IsEmpty();
+
+        var stub = result.Stub!;
+        await Assert.That(stub).Contains("class BagOfCircle:");
+        await Assert.That(stub).Contains("class BagOfShape:");
+        await Assert.That(stub).Contains("class BagOfSquare:");
+        await Assert.That(stub).DoesNotContain("BagOfUnrelated");
+        await Assert.That(stub).Contains("def add(self, item: Circle) -> None:");
+        await Assert.That(stub).Contains("def first(self) -> Square:");
+        await Assert.That(result.GeneratorDiagnostics.Single(d => d.Id == "PYX014").GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("[PyExport] on Sample.Bag<T> exports 3 type(s): Sample.Bag<Sample.Circle>, Sample.Bag<Sample.Shape>, Sample.Bag<Sample.Square>");
+    }
+
+    [Test]
+    public async Task ConstrainedGenerics_WithTooManyConstructions_AreReported()
+    {
+        var classes = string.Join("\n", Enumerable.Range(0, 9).Select(i => $"[PyExport] public sealed class C{i} : Base {{ }}"));
+        var result = GeneratorHarness.Run(Usings + $$"""
+            namespace Sample;
+
+            [PyExport]
+            public abstract class Base { }
+
+            {{classes}}
+
+            [PyExport]
+            public sealed class Pair<TLeft, TRight> where TLeft : Base where TRight : Base { }
+            """);
+
+        await Assert.That(result.Ids).IsEquivalentTo(["PYX001"]);
+        await Assert.That(result.GeneratorDiagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).Contains("100 constructions");
+    }
+
+    [Test]
     public async Task Hierarchy_BasesFromOtherAssemblies_ContributeNoMembers()
     {
         // Exception is in another assembly: reaching its members means exporting it.
@@ -329,10 +653,9 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
-    [Arguments("[PyExport] public struct S { }")]
+    [Arguments("[PyExport] public ref struct S { }")]
     [Arguments("[PyExport] public class G<T> { }")]
     [Arguments("public class Outer { [PyExport] public class Inner { } }")]
-    [Arguments("[PyExport] public interface I { }")]
     public async Task UnsupportedTypes_AreReported(string declaration)
     {
         var result = GeneratorHarness.Run(Usings + declaration);
@@ -650,17 +973,15 @@ public sealed class PyExportGeneratorTests
     }
 
     [Test]
-    [Arguments("[assembly: PyExport(typeof(List<>))]", "an open generic class cannot be exported")]
+    [Arguments("[assembly: PyExport(typeof(List<>))]", "has no base class or interface constraint")]
     [Arguments("[assembly: PyExport(typeof(string))]", "PyDotNet already converts it")]
     [Arguments("[assembly: PyExport(typeof(List<int>))]", "PyDotNet already converts it")]
-    [Arguments("[assembly: PyExport(typeof(IDisposable))]", "only classes can be exported")]
-    [Arguments("[assembly: PyExport(typeof(System.Text.Rune))]", "only classes can be exported")]
-    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes can be exported")]
+    [Arguments("[assembly: PyExport(typeof(int[]))]", "only classes, interfaces and structs can be exported")]
     [Arguments("[assembly: PyExport(typeof(Uri))][assembly: PyExport(typeof(Uri))]", "it is exported more than once")]
     [Arguments("[assembly: PyExport(typeof(Sample.Owned))]", "it is marked [PyExport] where it is declared")]
     [Arguments("[assembly: PyExport]", "name the class to export")]
-    [Arguments("[PyExport(typeof(Uri))] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
-    [Arguments("[PyExport(Name = \"X\")] public class OnAClass { }", "on a class, [PyExport] takes no arguments")]
+    [Arguments("[PyExport(typeof(Uri))] public class OnAClass { }", "on a class, [PyExport] takes only IncludeDerived")]
+    [Arguments("[PyExport(Name = \"X\")] public class OnAClass { }", "on a class, [PyExport] takes only IncludeDerived")]
     public async Task ForeignTypes_ThatCannotBeExported_AreErrors(string declaration, string reason)
     {
         var result = GeneratorHarness.Run(Usings + declaration + """

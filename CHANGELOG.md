@@ -17,6 +17,30 @@ previously published version, and the build fails on an unintended breaking API 
   are projected too, when those bases are in the same assembly. Abstract classes can be
   exported (no constructor), and the `.pyi` stub declares the hierarchy.
   ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: whole hierarchies and namespaces.** `[PyExport(IncludeDerived = true)]`, or
+  `IncludeDerived` on `[assembly: PyExport(typeof(T))]`, exports a class and every class
+  derived from it, in this assembly and in referenced ones. `[assembly: PyExport("Ns.*")]`
+  exports the public classes in a namespace. Classes that can't be exported are skipped and
+  reported as information (PYX015), and each pattern reports what it exported (PYX014).
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: interfaces.** `[PyExport]` on an interface, or `typeof` an interface on the
+  assembly, exports it as a Python class whose methods call through the interface, so
+  explicitly implemented members work without a cast and the implementing class needn't be
+  exported. Classes derive from the exported interfaces they implement in Python too, and an
+  object of a class that isn't exported arrives as a class deriving from its nearest exported
+  base and its exported interfaces, so `isinstance` follows .NET.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: structs.** A struct is exported like a class and crosses as a copy, so it's
+  read-only in Python: properties and fields have no setters. Equality and hashing are the
+  struct's own, and a struct that declares a constructor is built with it. `ref struct`
+  types are still PYX001.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
+- **Exports: constrained generics.** An open generic named by `[PyExport]` or `typeof(T<>)`
+  is exported once per construction its constraints admit, each type argument an exported
+  type that isn't generic itself: `ShapeBag<T> where T : Shape` becomes `ShapeBagOfShape`,
+  `ShapeBagOfCircle` and so on. A type parameter without a base class or interface
+  constraint, or more than 64 constructions, is an error.
+  ([#266](https://github.com/zcsizmadia/PyDotNet/issues/266))
 
 ## [2.0.0] — 2026-12-31
 

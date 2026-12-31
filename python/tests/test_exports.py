@@ -46,7 +46,11 @@ class LoadTests(unittest.TestCase):
     def test_load_returns_the_named_module(self):
         self.assertEqual(self.module.__name__, "hosting_testlib")
         self.assertEqual(
-            self.module.__all__, ["Calculator", "Circle", "Shape", "Shapes", "Square", "StringBuilder"])
+            self.module.__all__,
+            ["Bank", "Calculator", "Circle", "Distance", "Expression", "IAccount", "IAudited",
+             "IIdentified", "Money", "Number", "Point", "Product", "Shape", "ShapeBagOfCircle",
+             "ShapeBagOfShape", "ShapeBagOfSquare", "Shapes", "Square", "StringBuilder", "Sum",
+             "Vault", "Wallet"])
 
     def test_module_is_importable_and_loading_again_returns_it(self):
         import hosting_testlib
@@ -419,6 +423,162 @@ class HierarchyTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             class Mine(self.lib.Shape):  # noqa: F841
                 pass
+
+
+class PatternTests(unittest.TestCase):
+    """Classes exported by IncludeDerived and namespace patterns (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_include_derived_exports_the_whole_hierarchy(self):
+        lib = self.lib
+        for name in ("Number", "Sum", "Product"):
+            self.assertTrue(issubclass(getattr(lib, name), lib.Expression), name)
+
+    def test_a_python_visitor_walks_a_recursive_structure_without_casts(self):
+        lib = self.lib
+        tree = lib.Expression.parse("1+2*3+4")
+
+        def visit(node, depth=0):
+            yield type(node).__name__, depth
+            for child in node.children():
+                yield from visit(child, depth + 1)
+
+        kinds = [kind for kind, _ in visit(tree)]
+        self.assertEqual(kinds[0], "Sum")
+        self.assertIn("Product", kinds)
+        self.assertEqual(sum(1 for kind in kinds if kind == "Number"), 4)
+        self.assertEqual(tree.evaluate(), 11.0)
+
+        numbers = [node.value for node in self._walk(tree) if isinstance(node, lib.Number)]
+        self.assertEqual(sorted(numbers), [1.0, 2.0, 3.0, 4.0])
+
+    @staticmethod
+    def _walk(node):
+        yield node
+        for child in node.children():
+            yield from PatternTests._walk(child)
+
+    def test_python_builds_a_tree_from_the_derived_classes(self):
+        lib = self.lib
+        tree = lib.Product(lib.Number(2.0), lib.Sum(lib.Number(3.0), lib.Number(4.0)))
+        self.assertEqual(tree.evaluate(), 14.0)
+
+    def test_a_namespace_pattern_exports_its_classes(self):
+        lib = self.lib
+        self.assertEqual(lib.Distance.manhattan(lib.Point(0.0, 0.0), lib.Point(3.0, 4.0)), 7.0)
+
+
+class InterfaceTests(unittest.TestCase):
+    """Exported interfaces, implemented explicitly by classes Python never sees (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_interfaces_derive_from_their_exported_bases(self):
+        self.assertTrue(issubclass(self.lib.IAccount, self.lib.IIdentified))
+
+    def test_an_internal_implementation_arrives_as_its_interfaces(self):
+        lib = self.lib
+        account = lib.Bank.open("a-1")
+        self.assertIsInstance(account, lib.IAccount)
+        self.assertIsInstance(account, lib.IIdentified)
+        self.assertIsInstance(account, lib.IAudited)   # implemented, though not declared
+        self.assertIs(type(lib.Bank.open("a-2")), type(account))   # one class per .NET type
+
+    def test_explicit_implementations_are_called_without_a_cast(self):
+        account = self.lib.Bank.open("a-1")
+        account.deposit(5.0)
+        account.deposit(2.5)
+        self.assertEqual(account.id, "a-1")
+        self.assertEqual(account.balance, 7.5)
+        self.assertEqual(account.changes, 2)
+
+    def test_an_exported_class_derives_from_its_interfaces(self):
+        lib = self.lib
+        self.assertTrue(issubclass(lib.Vault, lib.IAccount))
+        vault = lib.Vault()
+        vault.deposit(1.0)
+        self.assertEqual(vault.balance, 2.0)
+        self.assertFalse(vault.locked)
+
+    def test_interface_typed_parameters_take_any_implementation(self):
+        lib = self.lib
+        account = lib.Bank.open("a-3")
+        account.deposit(3.0)
+        vault = lib.Vault()
+        vault.deposit(1.0)
+        self.assertEqual(lib.Bank.total([account, vault]), 5.0)
+        self.assertEqual(lib.Bank.describe(vault), "#vault")
+
+    def test_an_interface_cannot_be_instantiated(self):
+        with self.assertRaises(TypeError):
+            self.lib.IAccount()
+
+
+class StructTests(unittest.TestCase):
+    """Exported structs cross as read-only copies (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_a_struct_is_constructed_and_read(self):
+        money = self.lib.Money(5.0, "EUR")
+        self.assertEqual(money.amount, 5.0)
+        self.assertEqual(money.currency, "EUR")
+        self.assertEqual(str(money), "5 EUR")
+
+    def test_its_properties_are_read_only(self):
+        money = self.lib.Money(5.0, "EUR")
+        with self.assertRaises(AttributeError):
+            money.amount = 6.0
+
+    def test_equality_is_by_value(self):
+        lib = self.lib
+        self.assertEqual(lib.Money(5.0, "EUR"), lib.Money(5.0, "EUR"))
+        self.assertNotEqual(lib.Money(5.0, "EUR"), lib.Money(6.0, "EUR"))
+        self.assertEqual(len({lib.Money(1.0, "EUR"), lib.Money(1.0, "EUR")}), 1)
+
+    def test_methods_return_new_values(self):
+        lib = self.lib
+        total = lib.Money(5.0, "EUR").add(lib.Money(2.5, "EUR"))
+        self.assertEqual(total, lib.Money(7.5, "EUR"))
+
+    def test_structs_pass_to_and_from_net(self):
+        lib = self.lib
+        largest = lib.Wallet.largest([lib.Money(1.0, "EUR"), lib.Money(3.0, "EUR"), lib.Money(2.0, "EUR")])
+        self.assertEqual(largest.amount, 3.0)
+        self.assertEqual(lib.Wallet.find("EUR"), lib.Money(5.0, "EUR"))
+        self.assertIsNone(lib.Wallet.find("USD"))
+
+
+class GenericTests(unittest.TestCase):
+    """A constrained generic, closed over the exported types it admits (#266)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = pydotnet.load(LIBRARY)
+
+    def test_each_admitted_construction_is_a_class(self):
+        lib = self.lib
+        bag = lib.ShapeBagOfShape()
+        bag.add(lib.Circle(1.0))
+        bag.add(lib.Square(2.0))
+        self.assertEqual(bag.count, 2)
+        self.assertEqual(bag.total_area(), 7.0)
+        self.assertIsInstance(bag.first(), lib.Circle)
+
+    def test_a_construction_takes_only_its_type_argument(self):
+        lib = self.lib
+        circles = lib.ShapeBagOfCircle()
+        circles.add(lib.Circle(2.0))
+        self.assertEqual(circles.first().radius, 2.0)
+        with self.assertRaises(TypeError):
+            circles.add(lib.Square(1.0))
 
 
 class StubTests(unittest.TestCase):
